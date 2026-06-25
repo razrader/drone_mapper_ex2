@@ -4,6 +4,7 @@
 
 namespace drone_mapper {
 
+// Skeleton — constructor wires dependencies.
 MissionControlImpl::MissionControlImpl(types::MissionConfigData mission,
                                        types::DroneConfigData drone,
                                        const IMap3D& hidden_map,
@@ -17,13 +18,38 @@ MissionControlImpl::MissionControlImpl(types::MissionConfigData mission,
       drone_control_(drone_control),
       output_map_file_(std::move(output_map_file)) {}
 
+// ============================================================
+// Implemented code
+// ============================================================
+
+// Runs the mission loop: steps the drone until completion, error, or budget.
 types::MissionRunResult MissionControlImpl::runMission() {
+    types::MissionRunStatus status = types::MissionRunStatus::Completed;
+    std::size_t steps = 0;
+    std::vector<types::ErrorRef> errors;
+
+    while (steps < mission_.max_steps) {
+        const auto result = drone_control_.step();
+
+        if (result.status == types::DroneStepStatus::Error) {
+            status = types::MissionRunStatus::Error;
+            errors.push_back(types::ErrorRef{"DRONE_STEP_ERROR", result.message});
+            break;
+        }
+
+        if (result.status == types::DroneStepStatus::Completed) {
+            break;
+        }
+
+        ++steps;
+    }
+
+    if (steps >= mission_.max_steps) {
+        status = types::MissionRunStatus::MaxSteps;
+    }
+
     output_map_.save(output_map_file_);
-    return types::MissionRunResult{
-        types::MissionRunStatus::Error,
-        0,
-        {types::ErrorRef{"MISSION_CONTROL_NOT_IMPLEMENTED", "MissionControlImpl::runMission is a stub."}},
-    };
+    return types::MissionRunResult{status, steps, std::move(errors)};
 }
 
 } // namespace drone_mapper

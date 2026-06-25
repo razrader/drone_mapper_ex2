@@ -2,12 +2,14 @@
 
 #include <drone_mapper/MapsComparison.h>
 
+#include <cmath>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
 namespace drone_mapper {
 
+// Skeleton — constructor owns the full object graph for one run.
 SimulationRunImpl::SimulationRunImpl(std::unique_ptr<const IMap3D> hidden_map,
                                      std::unique_ptr<IMutableMap3D> output_map,
                                      std::unique_ptr<IGPS> gps,
@@ -42,8 +44,48 @@ SimulationRunImpl::SimulationRunImpl(std::unique_ptr<const IMap3D> hidden_map,
     }
 }
 
+// ============================================================
+// Implemented code
+// ============================================================
+
+// Infers whether the factory accepted or denied the requested output resolution.
+types::ResolutionRequestStatus inferResolutionStatus(
+        const types::MissionConfigData& mission,
+        const types::SimulationConfigData& simulation,
+        PhysicalLength actual_resolution) {
+    const double requested = mission.gps_resolution.force_numerical_value_in(cm)
+                           * mission.output_mapping_resolution_factor;
+    const double actual = actual_resolution.force_numerical_value_in(cm);
+    const double truth = simulation.map_resolution.force_numerical_value_in(cm);
+
+    if (std::abs(requested - actual) < 1e-9) {
+        return types::ResolutionRequestStatus::Accepted;
+    }
+    if (requested > 0.0 && requested < truth) {
+        return types::ResolutionRequestStatus::IgnoredTooSmall;
+    }
+    return types::ResolutionRequestStatus::Ignored;
+}
+
+// Runs the mission, scores the output map against hidden map, assembles result.
 types::SimulationResult SimulationRunImpl::run() {
-    return types::SimulationResult{};
+    auto mission_result = mission_control_->runMission();
+
+    const auto scores = MapsComparison::compare(*hidden_map_, {output_map_.get()});
+    const double score = scores.empty() ? 0.0 : scores[0];
+
+    const auto resolution_status = inferResolutionStatus(
+        mission_config_, simulation_config_, output_map_->getMapConfig().resolution);
+
+    return types::SimulationResult{
+        simulation_config_,
+        mission_config_,
+        resolution_status,
+        {std::move(mission_result)},
+        output_map_file_,
+        output_map_->getMapConfig(),
+        score,
+    };
 }
 
 } // namespace drone_mapper
