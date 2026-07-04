@@ -1,0 +1,21 @@
+Bonus: Visual simulation utility (not required to run the main program)
+
+File: scripts/npy_to_viewer.py
+
+Renders one or two voxel-occupancy .npy maps as a self-contained, offline
+HTML viewer (no server, no build step, no third-party dependencies - pure
+stdlib, reads the .npy format directly). Open the generated .html file in
+any browser.
+
+Usage:
+    scripts/npy_to_viewer.py <map.npy> [-o out.html]
+    scripts/npy_to_viewer.py <output_map.npy> <hidden_map.npy> [-o out.html]   # diff mode
+
+Single-map mode renders one map with a Z-layer slider and color-coded
+voxel occupancy (Empty/Occupied/Unmapped/PotentiallyOccupied/OutOfBounds).
+Diff mode overlays a run's output map against the hidden ground-truth map
+so mismatches are visible at a glance per layer - useful for inspecting
+exactly which voxels a mission scored against.
+
+Verified working end-to-end against real simulator output (both modes) as
+part of this submission's own testing.

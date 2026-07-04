@@ -28,7 +28,7 @@ tests/integration/          End-to-end integration tests
 inputs/                     Example simulation/mission/drone/lidar configs and maps
 data_maps/                  Example NumPy voxel maps
 docs/                       HLD (design document)
-scripts/                    Bonus: .npy/snapshot visualization utilities (see bonus.txt)
+scripts/                    Bonus: .npy voxel-map visualization utility (see bonus.txt)
 CMakeLists.txt              CMake build configuration
 vcpkg.json                  Dependency list
 ```
@@ -72,8 +72,8 @@ Compiles cleanly with `g++ -std=c++20 -Wall -Wextra -Werror -pedantic` (the flag
 
 Prints a single similarity score (0–100) to stdout, or `-1` on error (with a message on
 stderr). Without `comparison_config`, both maps are assumed to share a 1cm resolution and
-zero offset. The optional config can give each map its own resolution/offset/boundaries
-(see `bonus.txt` for the cross-resolution comparison support this enables).
+zero offset. The optional config can give each map its own offset/boundaries; both maps
+must still share the same resolution (an explicit requirement, not a bonus feature here).
 
 ### Tests
 
