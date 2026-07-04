@@ -1,0 +1,30 @@
+report:
+  generated_at_utc: 2026-07-04T21:31:06Z
+  metric: output_map_accuracy
+  score_range: [0, 100]
+  error_score: -1
+  summary:
+    total_runs: 1
+    scored_runs: 1
+    error_runs: 0
+    average_score: 82.32323232323232
+    min_score: 82.32323232323232
+    max_score: 82.32323232323232
+  results:
+    - map_filename: examples/example_3_small_tight_room/map/scenario_small.npy
+      map_resolution_cm: 10
+      initial_drone_position:
+        x_cm: 150
+        y_cm: 170
+        height_cm: 20
+      initial_angle_deg: 0
+      max_steps: 1000
+      gps_resolution_cm: 5
+      output_mapping_resolution_factor: 1
+      resolution_request_status: IgnoredTooSmall
+      output_map_file: examples/example_3_small_tight_room/original_output/output_results/output_scenario_small_res5_steps1000_r4_lr80.npy
+      output_map_resolution_cm: 10
+      score: 82.32323232323232
+      mission_results:
+        - status: Completed
+          steps: 793

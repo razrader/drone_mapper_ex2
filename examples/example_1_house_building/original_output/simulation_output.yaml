@@ -1,0 +1,30 @@
+report:
+  generated_at_utc: 2026-07-04T21:27:26Z
+  metric: output_map_accuracy
+  score_range: [0, 100]
+  error_score: -1
+  summary:
+    total_runs: 1
+    scored_runs: 1
+    error_runs: 0
+    average_score: 68.8199233716475
+    min_score: 68.8199233716475
+    max_score: 68.8199233716475
+  results:
+    - map_filename: examples/example_1_house_building/map/scenario_house.npy
+      map_resolution_cm: 10
+      initial_drone_position:
+        x_cm: 150
+        y_cm: 200
+        height_cm: 160
+      initial_angle_deg: 0
+      max_steps: 10000
+      gps_resolution_cm: 10
+      output_mapping_resolution_factor: 1
+      resolution_request_status: Accepted
+      output_map_file: examples/example_1_house_building/original_output/output_results/output_scenario_house_res10_steps10000_r4_lr150.npy
+      output_map_resolution_cm: 10
+      score: 68.8199233716475
+      mission_results:
+        - status: MaxSteps
+          steps: 10000
