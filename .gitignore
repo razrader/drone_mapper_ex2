@@ -36,3 +36,7 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Scratch run output
+runs/
+__pycache__/
