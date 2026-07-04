@@ -132,9 +132,14 @@ TEST(SimulationRun, MissionResultFromMissionControlIsForwardedUnchanged) {
 }
 
 TEST(SimulationRun, ResolutionExactlyMatchingRequestIsAccepted) {
-    // requested = gps_resolution(10) * factor(2) = 20cm, and the output map's
-    // own resolution is set to that same 20cm.
-    Fixture fixture(10.0, 10.0, 2.0, 20.0, types::VoxelOccupancy::Empty, types::VoxelOccupancy::Empty,
+    // requested = gps_resolution(5) * factor(1) = 5cm, an exact 2x
+    // subdivision of the 10cm truth map - inferResolutionStatus is tested
+    // here in isolation from SimulationRunFactoryImpl's own denial logic
+    // (see Fixture's comment), but the scenario is deliberately one the
+    // real factory could actually produce too (computeOutputResolution now
+    // never accepts a coarser request, only a finer one that divides
+    // cleanly - see SimulationRunFactoryImplTest.cpp for that logic itself).
+    Fixture fixture(10.0, 5.0, 1.0, 5.0, types::VoxelOccupancy::Empty, types::VoxelOccupancy::Empty,
                     types::MissionRunResult{types::MissionRunStatus::Completed, 1, {}});
 
     const auto result = fixture.run_impl->run();

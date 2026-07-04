@@ -135,13 +135,54 @@ TEST(SimulationManager, CreatesOutputDirectoryAndWritesErrorLog) {
 
     EXPECT_EQ(report.runs.size(), 1u);
     EXPECT_TRUE(std::filesystem::exists(output_dir));
-    const auto log_path = output_dir / "errors.log";
+    // Spec ("Running the Program"): maps and error logs belong under a
+    // nested output_results/ folder inside output_path - see the
+    // OutputResultsFolder* tests below for the full regression coverage.
+    const auto log_path = output_dir / "output_results" / "errors.log";
     ASSERT_TRUE(std::filesystem::exists(log_path));
 
     std::ifstream log_file(log_path);
     std::ostringstream contents;
     contents << log_file.rdbuf();
     EXPECT_NE(contents.str().find("boom"), std::string::npos);
+}
+
+// Regression coverage for the §2/output-format finding: maps and the error
+// log must live under output_path/output_results/, not flat in output_path
+// (simulation_output.yaml itself, written by the caller after run()
+// returns, correctly stays directly in output_path and isn't covered here).
+TEST(SimulationManager, OutputResultsFolderHoldsTheErrorLogNotTheBareOutputPath) {
+    const auto composition = makeComposition(1, 1, 1);
+    const auto output_dir = freshOutputDir("output_results_error_log");
+
+    auto factory = std::make_unique<test_support::FakeSimulationRunFactory>(
+        std::vector<test_support::FakeSimulationRunFactory::ScriptedOutcome>{{std::nullopt, "boom"}});
+    SimulationManager manager(std::move(factory));
+    const auto report = manager.run(composition, output_dir);
+    (void)report;
+
+    EXPECT_TRUE(std::filesystem::exists(output_dir / "output_results" / "errors.log"));
+    EXPECT_FALSE(std::filesystem::exists(output_dir / "errors.log"))
+        << "errors.log must not also be written flat into output_path";
+}
+
+TEST(SimulationManager, PassesTheOutputResultsSubfolderToTheRunFactoryForMapOutput) {
+    // ISimulationRunFactory::create's output_path parameter is where map
+    // output files get saved (see SimulationRunFactoryImpl/MissionControlImpl)
+    // - it must be output_path/output_results, not the bare output_path,
+    // so output_scenario_*.npy files land under the required subfolder too.
+    const auto composition = makeComposition(1, 1, 1);
+    const auto output_dir = freshOutputDir("output_results_factory_arg");
+
+    auto factory = std::make_unique<test_support::FakeSimulationRunFactory>(
+        std::vector<test_support::FakeSimulationRunFactory::ScriptedOutcome>{{makeSuccessResult(90.0), {}}});
+    auto* factory_ptr = factory.get();
+    SimulationManager manager(std::move(factory));
+    const auto report = manager.run(composition, output_dir);
+    (void)report;
+
+    ASSERT_EQ(factory_ptr->calls().size(), 1u);
+    EXPECT_EQ(factory_ptr->calls().front().output_path, output_dir / "output_results");
 }
 
 } // namespace

@@ -2,9 +2,50 @@
 #include <drone_mapper/ScanResultToVoxels.h>
 
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+#include <string>
 #include <utility>
 
 namespace drone_mapper {
+
+namespace {
+
+// Thin, algorithm-agnostic trajectory trace: one JSON line per step() call
+// with the position/command/scan-result actually executed. Gated by
+// DRONE_CONTROL_DEBUG_TRACE (unset by default, a single cached getenv read
+// when disabled). Complements (doesn't replace) any algorithm-internal
+// reasoning trace - DroneControlImpl only sees the external interface
+// (state, issued command, scan result), not why the algorithm chose it.
+void traceStep(const types::DroneState& state, const types::MappingStepCommand& command,
+               const types::LidarScanResult* scan_result) {
+    static const char* const path = std::getenv("DRONE_CONTROL_DEBUG_TRACE");
+    if (path == nullptr) {
+        return;
+    }
+    std::ostringstream oss;
+    oss.precision(17);
+    oss << "{\"step\":" << state.step_index
+        << ",\"pos\":[" << state.position.x.force_numerical_value_in(cm) << ","
+        << state.position.y.force_numerical_value_in(cm) << ","
+        << state.position.z.force_numerical_value_in(cm) << "]"
+        << ",\"heading_deg\":" << state.heading.horizontal.force_numerical_value_in(deg)
+        << ",\"status\":" << static_cast<int>(command.status);
+    if (command.movement.has_value()) {
+        oss << ",\"movement_type\":" << static_cast<int>(command.movement->type)
+            << ",\"movement_distance_cm\":" << command.movement->distance.force_numerical_value_in(cm)
+            << ",\"movement_angle_deg\":" << command.movement->angle.force_numerical_value_in(deg);
+    }
+    if (command.scan_orientation.has_value()) {
+        oss << ",\"scanned\":true,\"scan_hits\":" << (scan_result != nullptr ? scan_result->size() : 0);
+    }
+    oss << "}";
+    std::ofstream out(path, std::ios::app);
+    out << oss.str() << "\n";
+}
+
+} // namespace
 
 DroneControlImpl::DroneControlImpl(types::DroneConfigData drone,
                                    types::MissionConfigData mission,
@@ -72,6 +113,7 @@ types::DroneStepResult DroneControlImpl::step() {
 
     if (command.status == types::AlgorithmStatus::Finished
         || command.status == types::AlgorithmStatus::FinishedWithUnmappableVoxels) {
+        traceStep(current_state, command, nullptr);
         return types::DroneStepResult{types::DroneStepStatus::Completed, {}};
     }
 
@@ -80,6 +122,7 @@ types::DroneStepResult DroneControlImpl::step() {
 
         const auto validation_error = validateMovement(mov, drone_);
         if (!validation_error.empty()) {
+            traceStep(current_state, command, nullptr);
             return types::DroneStepResult{types::DroneStepStatus::Error, validation_error};
         }
 
@@ -99,6 +142,7 @@ types::DroneStepResult DroneControlImpl::step() {
         }
 
         if (!result) {
+            traceStep(current_state, command, nullptr);
             return types::DroneStepResult{types::DroneStepStatus::Error, result.message};
         }
 
@@ -111,6 +155,9 @@ types::DroneStepResult DroneControlImpl::step() {
         const auto scan_result = lidar_.scan(*command.scan_orientation);
         ScanResultToVoxels::applyToMap(output_map_, gps_.position(), gps_.heading(),
                                        scan_result, lidar_.config());
+        traceStep(current_state, command, &scan_result);
+    } else {
+        traceStep(current_state, command, nullptr);
     }
 
     ++step_index_;

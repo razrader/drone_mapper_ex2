@@ -16,7 +16,19 @@ int main(int argc, char** argv) {
     auto run_factory = std::make_unique<drone_mapper::SimulationRunFactoryImpl>();
     drone_mapper::SimulationManager simulation{std::move(run_factory)};
 
-    const auto composition = drone_mapper::io::YamlParser::loadComposition(composition_file);
+    drone_mapper::types::SimulationCompositionData composition;
+    try {
+        composition = drone_mapper::io::YamlParser::loadComposition(composition_file);
+    } catch (const std::exception& e) {
+        std::cerr << "Failed to load composition file '" << composition_file.string()
+                   << "': " << e.what() << "\n";
+        return 1;
+    } catch (...) {
+        std::cerr << "Failed to load composition file '" << composition_file.string()
+                   << "': unknown error\n";
+        return 1;
+    }
+
     const auto report = simulation.run(composition, output_path);
 
     const auto report_file = output_path / "simulation_output.yaml";

@@ -1,8 +1,8 @@
 #include <drone_mapper/MapsComparison.h>
 #include <drone_mapper/Map3DImpl.h>
+#include <drone_mapper/io/ComparisonConfigParser.h>
 
 #include <TinyNPY.h>
-#include <yaml-cpp/yaml.h>
 
 #include <cstring>
 #include <iostream>
@@ -14,14 +14,19 @@ namespace {
 
 using namespace drone_mapper;
 
-// Builds a MapConfig from the NPY shape, using the given resolution and offset.
+// Builds a MapConfig from the NPY shape, using the given resolution/offset,
+// and boundaries if the comparison_config supplied any (otherwise the full
+// shape, as before).
 types::MapConfig configFromShape(const NpyArray::shape_t& shape,
-                                  PhysicalLength resolution,
-                                  const Position3D& offset) {
-    const double res = resolution.force_numerical_value_in(cm);
-    const double ox = offset.x.force_numerical_value_in(cm);
-    const double oy = offset.y.force_numerical_value_in(cm);
-    const double oz = offset.z.force_numerical_value_in(cm);
+                                  const io::ComparisonMapSpec& spec) {
+    if (spec.boundaries.has_value()) {
+        return types::MapConfig{*spec.boundaries, spec.offset, spec.resolution};
+    }
+
+    const double res = spec.resolution.force_numerical_value_in(cm);
+    const double ox = spec.offset.x.force_numerical_value_in(cm);
+    const double oy = spec.offset.y.force_numerical_value_in(cm);
+    const double oz = spec.offset.z.force_numerical_value_in(cm);
 
     return types::MapConfig{
         types::MappingBounds{
@@ -32,8 +37,8 @@ types::MapConfig configFromShape(const NpyArray::shape_t& shape,
             oz * z_extent[cm],
             (oz + static_cast<double>(shape[2]) * res) * z_extent[cm],
         },
-        offset,
-        resolution,
+        spec.offset,
+        spec.resolution,
     };
 }
 
@@ -61,39 +66,31 @@ int main(int argc, char** argv) {
     }
 
     try {
-        // Defaults: 1 cm resolution, zero offset.
-        PhysicalLength resolution = 1.0 * cm;
-        Position3D offset{};
+        // Defaults: both maps share 1cm resolution, zero offset, and
+        // boundaries derived from their own .npy shape - used verbatim when
+        // no comparison_config is given (spec: "assume both maps share the
+        // same offset, boundaries and resolution").
+        io::ComparisonConfig config;
 
-        // Parse optional comparison config YAML.
         if (argc == 4) {
             std::string arg{argv[3]};
             if (arg.rfind(CONFIG_PREFIX, 0) != 0) {
                 throw std::runtime_error("Third argument must start with 'comparison_config='");
             }
             auto config_path = arg.substr(std::strlen(CONFIG_PREFIX));
-            const YAML::Node root = YAML::LoadFile(config_path);
-            if (root["resolution_cm"]) {
-                resolution = root["resolution_cm"].as<double>() * cm;
-            }
-            if (root["offset"]) {
-                const auto& o = root["offset"];
-                offset = Position3D{
-                    o["x_cm"].as<double>(0.0) * x_extent[cm],
-                    o["y_cm"].as<double>(0.0) * y_extent[cm],
-                    o["height_cm"].as<double>(0.0) * z_extent[cm],
-                };
-            }
+            config = io::parseComparisonConfig(config_path);
         }
 
-        // Load both maps and build configs with shared resolution/offset.
+        // Load both maps and build each its own config - origin and target
+        // may have independent offsets/boundaries (matching resolution is
+        // still required; see parseComparisonConfig).
         auto origin_npy = loadNpy(argv[1]);
         auto target_npy = loadNpy(argv[2]);
 
-        auto origin_config = configFromShape(origin_npy->Shape(), resolution, offset);
+        auto origin_config = configFromShape(origin_npy->Shape(), config.original);
         Map3DImpl origin_map(std::move(origin_npy), origin_config);
 
-        auto target_config = configFromShape(target_npy->Shape(), resolution, offset);
+        auto target_config = configFromShape(target_npy->Shape(), config.target);
         Map3DImpl target_map(std::move(target_npy), target_config);
 
         IMap3D* targets[] = {&target_map};

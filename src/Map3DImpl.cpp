@@ -65,6 +65,10 @@ types::VoxelOccupancy Map3DImpl::atVoxel(const Position3D& pos) const {
     }
 
     const size_t linear = vx * shape[1] * shape[2] + vy * shape[2] + vz;
+    // Raw bytes are stored unsigned (uint8_t); reinterpreting as int8_t is
+    // what recovers the negative VoxelOccupancy states (Unmapped=-1,
+    // OutOfBounds=-2, PotentiallyOccupied=-3) from their two's-complement
+    // encoding (255, 254, 253).
     const auto raw = static_cast<int8_t>(map_->Data<uint8_t>()[linear]);
     switch (raw) {
     case static_cast<int8_t>(types::VoxelOccupancy::Occupied):
@@ -74,16 +78,38 @@ types::VoxelOccupancy Map3DImpl::atVoxel(const Position3D& pos) const {
     case static_cast<int8_t>(types::VoxelOccupancy::PotentiallyOccupied):
         return static_cast<types::VoxelOccupancy>(raw);
     default:
+        // Input maps may originate from tools unaware of our VoxelOccupancy
+        // encoding (e.g. Minecraft-style block-type IDs, as the assignment's
+        // "as used by Minecraft" input-file note implies). Confirmed with
+        // course staff: any value greater than Occupied(1) denotes some kind
+        // of solid block and should be clamped to Occupied, not rejected.
+        if (raw > static_cast<int8_t>(types::VoxelOccupancy::Occupied)) {
+            return types::VoxelOccupancy::Occupied;
+        }
         throw std::runtime_error("Map3DImpl::atVoxel: unexpected voxel value " + std::to_string(raw));
     }
 }
 
 // Checks if position falls within the configured mapping boundaries.
+//
+// Bounds are half-open ([min, max)) on every axis to match how the voxel
+// grid is actually sized/indexed: shape is computed via
+// ceil((max-min)/resolution) and indices via floor((pos-offset)/resolution)
+// (SimulationRunFactoryImpl.cpp, worldToVoxel above) - a position exactly at
+// max maps to voxel index `shape`, one past the last valid index. Treating
+// max as inclusive here previously let such positions pass isInBounds only
+// to be silently rejected by atVoxel/set's own shape check right after -
+// ScanResultToVoxels.cpp's setIfStronger() relied on isInBounds to decide
+// whether a scan sample was a real observation, so a sample landing exactly
+// on the boundary edge (an ordinary occurrence when boundaries are authored
+// as exact multiples of the resolution, as every fixture in inputs/ does)
+// was reported to atVoxel as OutOfBounds and then set() would silently
+// no-op, permanently losing that boundary voxel's observation.
 bool Map3DImpl::isInBounds(const Position3D& pos) const {
     const auto& b = config_.boundaries;
-    return pos.x >= b.min_x && pos.x <= b.max_x
-        && pos.y >= b.min_y && pos.y <= b.max_y
-        && pos.z >= b.min_height && pos.z <= b.max_height;
+    return pos.x >= b.min_x && pos.x < b.max_x
+        && pos.y >= b.min_y && pos.y < b.max_y
+        && pos.z >= b.min_height && pos.z < b.max_height;
 }
 
 // Converts world position to voxel index and writes the occupancy value into the NpyArray.

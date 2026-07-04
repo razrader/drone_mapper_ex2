@@ -2,6 +2,7 @@
 #include <drone_mapper/ErrorLogger.h>
 
 #include <chrono>
+#include <filesystem>
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
@@ -39,8 +40,24 @@ std::string utcTimestamp() {
 // Errors are logged to disk immediately via ErrorLogger.
 types::SimulationManagerReport SimulationManager::run(const types::SimulationCompositionData& composition,
                                                       const std::filesystem::path& output_path) {
+    // Output path may not exist yet (e.g. a fresh run directory passed on the
+    // command line). Create it before anything below tries to open a file in it
+    // (the report, eventually).
+    std::filesystem::create_directories(output_path);
+
+    // Spec ("Running the Program"): maps and error logs belong under a
+    // nested output_results/ folder inside output_path, while
+    // simulation_output.yaml (written by the caller, after run() returns)
+    // stays directly in output_path. ISimulationRunFactory::create's
+    // output_path parameter is documented only as "where to save the output
+    // map" - nothing requires it to be the same directory the caller passed
+    // to SimulationManager::run, so handing it this nested directory instead
+    // satisfies the spec without touching that frozen interface signature.
+    const std::filesystem::path results_dir = output_path / "output_results";
+    std::filesystem::create_directories(results_dir);
+
     // Persistent error log — survives crashes, unlike in-memory report.
-    ErrorLogger logger(output_path / "errors.log");
+    ErrorLogger logger(results_dir / "errors.log");
     std::vector<types::SimulationResult> runs;
 
     for (const auto& [simulation, missions] : composition.simulation_mission_groups) {
@@ -48,7 +65,7 @@ types::SimulationManagerReport SimulationManager::run(const types::SimulationCom
             for (const types::DroneConfigData& drone : composition.drones) {
                 for (const types::LidarConfigData& lidar : composition.lidars) {
                     try {
-                        auto sim_run = run_factory_->create(simulation, mission, drone, lidar, output_path);
+                        auto sim_run = run_factory_->create(simulation, mission, drone, lidar, results_dir);
                         auto result = sim_run->run();
                         // Log mission-level errors (e.g. drone step failures).
                         for (const auto& mr : result.mission_results) {
