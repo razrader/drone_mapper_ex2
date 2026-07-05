@@ -18,10 +18,9 @@ public:
     // of path.parent_path() - used internally by loadComposition, where
     // nested references (map_filename inside a simulation_config file listed
     // by a top-level composition) are meant to resolve relative to the
-    // composition file's own directory, not the referencing file's directory.
-    // See PLAN.md's "map_filename path resolution" entry for the full
-    // reasoning (confirmed against the official course skeleton's own
-    // inputs/ fixtures, which only make sense under this convention).
+    // composition file's own directory, not the referencing file's directory
+    // (confirmed against the official course skeleton's own inputs/
+    // fixtures, which only make sense under this convention).
     static types::SimulationConfigData loadSimulationConfig(const std::filesystem::path& path,
                                                              const std::filesystem::path& base_dir);
     static types::MissionConfigData loadMissionConfig(const std::filesystem::path& path);

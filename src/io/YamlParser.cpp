@@ -22,8 +22,8 @@ static std::filesystem::path resolve(const std::filesystem::path& base_dir,
 // local frame and must be shifted into world coordinates here; the hidden
 // map itself is already built directly in the offset world frame by
 // buildHiddenMapConfig() (SimulationRunFactoryImpl.cpp), so it needs no
-// shift of its own. See PLAN.md's "map_axes_offset semantics" entry for the
-// evidence (course-provided benchmark map, assignment spec's own example).
+// shift of its own (confirmed against the course-provided benchmark map and
+// the assignment spec's own example).
 
 // Adds a world-space offset to a local position, per the semantics above.
 static Position3D applyOffset(const Position3D& local, const Position3D& offset) {
@@ -58,9 +58,9 @@ types::SimulationConfigData YamlParser::loadSimulationConfig(const std::filesyst
 }
 
 // map_filename resolves relative to base_dir - the *top-level composition
-// file's* directory when called from loadComposition (see PLAN.md's
-// "map_filename path resolution" entry), or the config file's own directory
-// when called standalone via the single-argument overload above.
+// file's* directory when called from loadComposition, or the config file's
+// own directory when called standalone via the single-argument overload
+// above.
 types::SimulationConfigData YamlParser::loadSimulationConfig(const std::filesystem::path& path,
                                                               const std::filesystem::path& base_dir) {
     const YAML::Node root = YAML::LoadFile(path.string());

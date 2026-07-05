@@ -107,8 +107,8 @@ types::DroneStepResult DroneControlImpl::step() {
     const auto current_state = state();
 
     // NOTE: We always pass nullptr for latest_scan. The algorithm can read
-    // scan results from the output map. See PLAN.md "Design Decisions" —
-    // this may change if raw scan precision is needed.
+    // scan results from the output map; this may change if raw scan
+    // precision is needed.
     const auto command = mapping_algorithm_.nextStep(current_state, nullptr);
 
     if (command.status == types::AlgorithmStatus::Finished
@@ -147,8 +147,7 @@ types::DroneStepResult DroneControlImpl::step() {
         }
 
         // POTENTIAL ENHANCEMENT: successful movement proves traversed voxels are
-        // empty. Currently only scans update the output map. See PLAN.md
-        // "Movement-based map inference".
+        // empty. Currently only scans update the output map.
     }
 
     if (command.scan_orientation.has_value()) {

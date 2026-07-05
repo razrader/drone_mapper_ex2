@@ -275,8 +275,7 @@ types::VoxelOccupancy MappingAlgorithmImpl::classifyBlockerNear(const Position3D
 // here otherwise (an earlier, reverted attempt exempted a wider,
 // check_r-sized zone as an optimistic heuristic; that let this class treat
 // an unconfirmed cell as safe for movement validation, and a real
-// MockMovement collision resulted in testing - see git history/
-// algorithm.md).
+// MockMovement collision resulted in testing).
 void MappingAlgorithmImpl::markCurrentPositionBodySafe(const Position3D& center) const {
     const auto& config = output_map_.getMapConfig();
     const double res_cm = config.resolution.force_numerical_value_in(cm);

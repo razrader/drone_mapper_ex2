@@ -18,8 +18,8 @@
 // max_steps is overridden down to a small budget for every mission before
 // running: the real per-mission max_steps in inputs/mission/*.yaml go up to
 // 10000 on real map files, and running the full budget for all 24 configs
-// takes on the order of 30-45 minutes wall-clock (see PLAN.md) - fine for a
-// manual benchmark, not for a test suite that should run routinely. A
+// takes on the order of 30-45 minutes wall-clock - fine for a manual
+// benchmark, not for a test suite that should run routinely. A
 // mission ending in Error (a rejected movement or an unhandled exception)
 // happens immediately, long before max_steps is exhausted, so a small
 // budget still catches it just as reliably while finishing in seconds; it

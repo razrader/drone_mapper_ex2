@@ -13,8 +13,7 @@ namespace drone_mapper {
 // Design in one line: BFS to the nearest reachable grid cell that both
 // borders real unknown territory *and* has enough of it nearby to be worth a
 // stop, walk straight there one axis at a time, do one full fixed-direction
-// sweep, repeat. See algorithm.md for the full design writeup and PLAN.md
-// for how it got here.
+// sweep, repeat.
 //
 // Frontier discovery (growFrontier/pending_unsafe_neighbors_/
 // frontier_candidates_) is incremental, not a full BFS re-walk per call.

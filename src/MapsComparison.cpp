@@ -10,7 +10,7 @@ namespace drone_mapper {
 // Scores each target map against the origin by voxel-by-voxel comparison.
 // LIMITATION: Unmapped voxels that are unreachable by the drone (behind walls)
 // penalize the score. BFS reachability would fix this, but the signature lacks
-// drone start position. See PLAN.md "BFS reachability scoring".
+// drone start position.
 std::vector<double> MapsComparison::compare(const IMap3D& original,
                                const std::vector<IMap3D*> targets) {
     const auto config = original.getMapConfig();

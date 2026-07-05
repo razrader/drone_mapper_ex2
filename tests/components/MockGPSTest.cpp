@@ -48,9 +48,9 @@ TEST(MockGPS, SetHeadingUpdatesLaterReadsAndLeavesPositionAlone) {
     EXPECT_EQ(gps.position().x, somePosition().x);
 }
 
-// Findings.md notes this as an open question for the student to resolve: the
-// constructor takes a `resolution` (per spec, "gps_resolution_cm: GPS
-// expected measurement precision"), but MockGPS currently stores it and
+// Open question left for the student to resolve: the constructor takes a
+// `resolution` (per spec, "gps_resolution_cm: GPS expected measurement
+// precision"), but MockGPS currently stores it and
 // never applies it anywhere - position()/heading() report the exact stored
 // value with no quantization or noise. This test pins down that *current*
 // behavior so a future change to add resolution-based quantization is a

@@ -41,8 +41,7 @@ constexpr std::size_t MAX_OUTPUT_VOXELS = 10'000'000;
 // drone start position resolved to a point deep inside the map's solid
 // ground block; with it removed, the same position resolves to open space
 // with exactly the "4 voxel gap to the edges" the course's own map
-// description specifies for the start area. See PLAN.md for the full
-// derivation.
+// description specifies for the start area.
 types::MapConfig buildHiddenMapConfig(const types::SimulationConfigData& simulation,
                                        const NpyArray::shape_t& shape) {
     // shape[0..2] below is undefined behavior for anything but a 3D array -
