@@ -120,18 +120,24 @@ TEST(DroneControl, ElevateExceedingLimitReturnsError) {
     EXPECT_EQ(fixture.gps.position().z, droneStart().z);
 }
 
-TEST(DroneControl, CollisionDuringLegalMovementReturnsErrorFromMovement) {
+TEST(DroneControl, CollisionDuringLegalMovementIsRecoverableNotFatal) {
     // 30cm is within max_advance, but a wall sits 10cm ahead in the hidden map -
     // MockMovement's own collision check must fail this, independent of the
-    // (passing) limit check DroneControlImpl already did.
+    // (passing) limit check DroneControlImpl already did. A rejected
+    // movement is treated as a recoverable no-op (same as Hover), not
+    // mission-fatal: belief (the algorithm's own safety check) and reality
+    // (MockMovement, checking the true hidden map) can structurally
+    // disagree whenever the output map's resolution differs from the truth
+    // map's, so an occasional real rejection is expected, not exceptional -
+    // see algorithm.md's "self-adjacent hazard" investigation.
     Fixture fixture({workingCommand(types::MovementCommand{
         types::MovementCommandType::Advance, types::RotationDirection::Left, 0.0 * horizontal_angle[deg], 30.0 * cm})});
     fixture.hidden_map->set(Position3D{215.0 * x_extent[cm], 200.0 * y_extent[cm], 200.0 * z_extent[cm]},
                             types::VoxelOccupancy::Occupied);
 
     const auto result = fixture.control->step();
-    EXPECT_EQ(result.status, types::DroneStepStatus::Error);
-    EXPECT_NE(result.message.find("advance failed"), std::string::npos);
+    EXPECT_EQ(result.status, types::DroneStepStatus::Continue);
+    EXPECT_EQ(fixture.gps.position().x, droneStart().x);
 }
 
 TEST(DroneControl, HoverCommandContinuesWithoutMovingOrScanning) {

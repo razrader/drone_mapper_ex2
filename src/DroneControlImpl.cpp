@@ -142,8 +142,21 @@ types::DroneStepResult DroneControlImpl::step() {
         }
 
         if (!result) {
+            // A rejected movement is not treated as mission-fatal: the
+            // algorithm's own belief-based safety check and MockMovement's
+            // real-physics check are structurally allowed to disagree
+            // whenever the output map's resolution differs from the truth
+            // map's (each check_r is internally consistent for its own
+            // sampling grid, but the grids differ) - see algorithm.md's
+            // "self-adjacent hazard" / belief-vs-reality investigation.
+            // Treated like a no-op step (same as Hover): the drone's
+            // position/heading are genuinely unchanged, and each algorithm
+            // detects this itself (comparing the next call's live state
+            // against what it expected) to discard any now-stale queued
+            // plan rather than blindly continuing it.
             traceStep(current_state, command, nullptr);
-            return types::DroneStepResult{types::DroneStepStatus::Error, result.message};
+            ++step_index_;
+            return types::DroneStepResult{types::DroneStepStatus::Continue, {}};
         }
 
         // POTENTIAL ENHANCEMENT: successful movement proves traversed voxels are
