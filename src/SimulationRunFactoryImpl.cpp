@@ -60,31 +60,45 @@ types::MapConfig buildHiddenMapConfig(const types::SimulationConfigData& simulat
     };
 }
 
-// Computes output resolution, applying denial logic:
-// - If finer than truth map → IgnoredTooSmall, fall back to truth resolution.
-// - If voxel count > 10M → Ignored, fall back to truth resolution.
-// Decides the output map's actual resolution. Only an exact match to the
-// truth map's own resolution is accepted; anything else falls back to the
-// truth resolution (IgnoredTooSmall/Ignored, per
-// SimulationRunImpl::inferResolutionStatus, which independently re-derives
-// the reported status from whatever resolution this function picks).
+// How many times finer than the truth map's own resolution a request is
+// allowed to go - a chosen bound, not a derived one: large enough to be
+// generous for real use, small enough to keep voxel count from growing
+// unbounded on top of the separate MAX_OUTPUT_VOXELS cap below.
+constexpr double kMaxFinerFactor = 32.0;
+
+// Decides the output map's actual resolution. Two firm rules, both stricter
+// than "accept anything >= truth resolution":
 //
-// Coarser requests are rejected because one output cell could then span
-// multiple truth cells with genuinely different Occupied/Empty ground
-// truth, and whichever a scan happens to sample first "wins" for the whole
-// coarse cell, silently misrepresenting the rest.
+// 1. Never accept a resolution coarser than the truth map's own. Unlike a
+// finer request (which only subdivides an already-uniform truth region into
+// more cells sharing the same ground truth - no information is gained, but
+// none is lost either), a coarser request actively discards real, known
+// detail: one output cell can span multiple truth cells with genuinely
+// different Occupied/Empty ground truth, and whichever a scan happens to
+// sample first "wins" for the whole coarse cell, silently misrepresenting
+// the rest.
 //
-// Finer requests are also rejected (even ones that evenly divide the truth
-// resolution): MappingAlgorithmImpl's belief-safety check treats any output
-// voxel that isn't confirmed Empty - including Unmapped - as an obstacle.
-// At finer-than-truth resolution the lidar's fixed beam count from a single
-// scan vantage leaves far more Unmapped gaps than it can close (some are
-// occluded from every angle available at that vantage), which makes the
-// algorithm falsely believe an area is fully explored and stop early, with
-// drone radius becoming irrelevant to the outcome - a real correctness bug
-// in a mandatory, bug-injection-graded component. See algorithm.md for the
-// full investigation. Denying finer requests outright avoids the bug class
-// entirely rather than risking a partial fix under time pressure.
+// 2. Only accept a finer resolution if it evenly divides the truth
+// resolution (an exact integer subdivision) and the resulting ratio is at
+// most kMaxFinerFactor.
+//
+// KNOWN LIMITATION (see algorithm.md's investigation): accepting a finer
+// resolution can make MappingAlgorithmImpl's belief-safety check
+// (nearestUnsafeCell treats any non-Empty voxel, including Unmapped, as an
+// obstacle) falsely conclude an area is fully explored when the lidar's
+// fixed beam count from a single scan vantage hasn't closed every Unmapped
+// gap yet - this was measured to make drone radius irrelevant to the
+// outcome in several official scenarios even after widening the scan
+// direction density (buildScanDirections). Investigation ongoing; this
+// policy still accepts clean finer subdivisions because rejecting them
+// outright loses real capability for scenarios that don't hit the bug, and
+// the resolution-status reporting (Accepted/Ignored/IgnoredTooSmall) already
+// makes it visible when a request wasn't honored.
+//
+// Anything that fails either rule falls back to the truth resolution
+// outright (IgnoredTooSmall/Ignored, per SimulationRunImpl::inferResolutionStatus,
+// which independently re-derives the reported status from whatever
+// resolution this function actually picks).
 PhysicalLength computeOutputResolution(const types::MissionConfigData& mission,
                                         PhysicalLength truth_resolution) {
     constexpr double kEpsilon = 1e-9;
@@ -92,10 +106,19 @@ PhysicalLength computeOutputResolution(const types::MissionConfigData& mission,
                            * mission.output_mapping_resolution_factor;
     const double truth = truth_resolution.force_numerical_value_in(cm);
 
-    if (std::abs(requested - truth) < kEpsilon) {
+    if (requested <= 0.0 || requested >= truth - kEpsilon) {
+        // Coarser (or invalid/non-positive) requests are always denied; an
+        // exact match to truth resolution "survives" this trivially, since
+        // falling back to truth resolution is a no-op for that case.
         return truth_resolution;
     }
-    return truth_resolution;
+
+    const double ratio = truth / requested;
+    const double rounded_ratio = std::round(ratio);
+    if (std::abs(ratio - rounded_ratio) > kEpsilon || rounded_ratio > kMaxFinerFactor) {
+        return truth_resolution;
+    }
+    return requested * cm;
 }
 
 // Whether a drone of the given radius, resting (not swept along any path)

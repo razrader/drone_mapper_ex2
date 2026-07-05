@@ -128,12 +128,14 @@ TEST(Integration, OutputMapShapeMatchesMissionBoundariesAtAcceptedResolution) {
 }
 
 TEST(Integration, OutputMapShapeMatchesMissionBoundariesWhenResolutionRequestIsIgnored) {
-    // Requests 3cm against the 10cm truth map: finer, but not an exact match
-    // to the truth resolution, so computeOutputResolution denies it
-    // (IgnoredTooSmall - only an exact match is ever accepted now, see that
-    // function's own comment) and falls back to the truth resolution. The
-    // output map's actual shape must reflect the 10cm fallback, not the
-    // originally-requested 3cm.
+    // Requests 3cm against the 10cm truth map: finer, but 10/3 isn't an
+    // integer, so computeOutputResolution denies it (IgnoredTooSmall, since
+    // it doesn't divide the truth resolution cleanly - see that function's
+    // own comment) and falls back to the truth resolution. (5cm would *not*
+    // exercise this path anymore - it's an exact 2x subdivision, which the
+    // current policy legitimately accepts; see SimulationRunFactoryImplTest.cpp
+    // for that policy's own dedicated coverage.) The output map's actual
+    // shape must reflect the 10cm fallback, not the originally-requested 3cm.
     const auto shape = runAndLoadOutputShape("ignored_too_small", 3.0, 1.0);
     const auto expected = expectedShape(missionBoundaries(), kTruthResolutionCm);
 

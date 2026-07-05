@@ -132,29 +132,26 @@ TEST(SimulationRunFactory, RejectsACoarserResolutionRequestEvenWhenItDividesClea
     EXPECT_EQ(result.resolution_request_status, types::ResolutionRequestStatus::Ignored);
 }
 
-TEST(SimulationRunFactory, RejectsAFinerResolutionRequestEvenWhenItDividesCleanly) {
-    // requested = 5cm, an exact 2x subdivision of the 10cm truth map. Only an
-    // exact match to the truth resolution is ever accepted now (see
-    // computeOutputResolution's own comment for why finer requests were
-    // closed off, not just coarser ones) - denied, falls back to the truth
-    // resolution.
+TEST(SimulationRunFactory, AcceptsAFinerResolutionRequestThatDividesCleanlyWithinTheBound) {
+    // requested = 5cm, an exact 2x subdivision of the 10cm truth map, well
+    // within the max finer factor.
     const auto result = runWithResolutionRequest("finer_clean", 5.0, 1.0);
-    EXPECT_NEAR(result.output_map_config.resolution.force_numerical_value_in(cm), kResolutionCm, 1e-9);
-    EXPECT_EQ(result.resolution_request_status, types::ResolutionRequestStatus::IgnoredTooSmall);
+    EXPECT_NEAR(result.output_map_config.resolution.force_numerical_value_in(cm), 5.0, 1e-9);
+    EXPECT_EQ(result.resolution_request_status, types::ResolutionRequestStatus::Accepted);
 }
 
 TEST(SimulationRunFactory, RejectsAFinerResolutionRequestThatDoesNotDivideTheTruthResolutionCleanly) {
-    // requested = 3cm; not an exact match to the 10cm truth resolution
-    // (and wouldn't divide it cleanly either) - denied, falls back to the
-    // truth resolution.
+    // requested = 3cm; 10/3 is not an integer, so output cells would
+    // straddle truth-cell boundaries ambiguously - denied, falls back to
+    // the truth resolution.
     const auto result = runWithResolutionRequest("finer_uneven", 3.0, 1.0);
     EXPECT_NEAR(result.output_map_config.resolution.force_numerical_value_in(cm), kResolutionCm, 1e-9);
     EXPECT_EQ(result.resolution_request_status, types::ResolutionRequestStatus::IgnoredTooSmall);
 }
 
-TEST(SimulationRunFactory, RejectsAnExtremelyFineResolutionRequest) {
-    // requested = 10/64 cm: far from an exact match to the truth resolution
-    // - denied, falls back to the truth resolution.
+TEST(SimulationRunFactory, RejectsAFinerResolutionRequestExceedingTheMaxFinerFactor) {
+    // requested = 10/64 cm: divides cleanly (ratio 64), but exceeds
+    // kMaxFinerFactor (32) - denied, falls back to the truth resolution.
     const auto result = runWithResolutionRequest("finer_too_extreme", kResolutionCm / 64.0, 1.0);
     EXPECT_NEAR(result.output_map_config.resolution.force_numerical_value_in(cm), kResolutionCm, 1e-9);
     EXPECT_EQ(result.resolution_request_status, types::ResolutionRequestStatus::IgnoredTooSmall);
