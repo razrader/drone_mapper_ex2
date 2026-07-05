@@ -3,6 +3,7 @@
 #include <drone_mapper/IMappingAlgorithm.h>
 
 #include <array>
+#include <map>
 #include <optional>
 #include <set>
 #include <vector>
@@ -110,6 +111,18 @@ private:
     std::vector<Position3D> current_path_{};
     std::size_t path_index_ = 0;
 
+    // Position an issued advance/elevate command was expected to move the
+    // drone away from - set right before returning such a command, checked
+    // at the top of the next nextStep() call. See DroneControlImpl's own
+    // comment: a rejected movement (belief and real physics can
+    // structurally disagree) is recoverable, not mission-fatal, but since
+    // this class recomputes its next command fresh from the live position
+    // every call (no queued multi-step plan the way MappingAlgorithmImpl
+    // has), a naive retry would just recompute and reissue the identical
+    // failing command forever - this is what lets nextStep detect the
+    // failure and abandon the route instead.
+    std::optional<Position3D> last_movement_from_{};
+
     // Memoized "provably safe" grid cells, keyed by grid index - a pure
     // performance cache (the "Minkowski sum" idea: inflate once, reuse many
     // times), not a design change, and the same reasoning
@@ -173,13 +186,48 @@ private:
     // asks is "is one of my face-neighbors - itself unsafe, one step outside
     // the safe region - unsafe specifically because of Unmapped territory,
     // as opposed to a real obstacle".
-    [[nodiscard]] types::VoxelOccupancy classifyBlockerNear(const Position3D& center) const;
+    //
+    // SELF-ADJACENT HAZARD (see MappingAlgorithmImpl::isPositionSafe's
+    // identical note): a lidar beam reporting "too close to measure" (closer
+    // than the lidar's own z_min) marks its near segment PotentiallyOccupied,
+    // which can land within the drone's own safety margin at its own current
+    // position - without `exempt`, that self-inflicted ambiguity would
+    // permanently unsafe the drone's own resting spot and it could never
+    // move at all (found via a real reproduction: house_mission_lower,
+    // drone spawns 10cm above the floor with a 20cm lidar z_min). `exempt`
+    // maps a PotentiallyOccupied cell already within check_r of the drone's
+    // actual current live position (see nearbyNonEmptyCells) to how far it
+    // was at that moment - excluding exactly that self-inflicted hazard
+    // without weakening safety anywhere else: a genuinely new hazard
+    // elsewhere is never in `exempt` and still fully blocks, and a forgiven
+    // cell only stays forgiven for samples that don't creep *closer* to it
+    // than the drone already was (a plain "forgiven or not" set let the
+    // drone gradually approach a real hazard one step at a time - found via
+    // a real reproduction: drone_large + lidar_short, ended in an actual
+    // MockMovement collision). Defaults to empty (no exemption) for callers
+    // not evaluating movement from a live position.
+    [[nodiscard]] types::VoxelOccupancy classifyBlockerNear(
+        const Position3D& center, const std::map<std::array<long, 3>, double>& exempt = {}) const;
+
+    // Collects every PotentiallyOccupied cell within check_r of `center`
+    // (unlike classifyBlockerNear, which stops at the first non-Empty cell
+    // of any kind) - builds the per-call `exempt` map from a live position,
+    // keyed by cell index with the squared distance from `center` at capture
+    // time. Never cached, never permanent: recomputed fresh from wherever
+    // the drone actually is right now. See classifyBlockerNear's header
+    // comment for why this exists and why only PotentiallyOccupied is ever
+    // eligible.
+    [[nodiscard]] std::map<std::array<long, 3>, double> nearbyNonEmptyCells(const Position3D& center) const;
 
     // Only ever called with an exact grid cell center (cellCenter(index)) -
     // that discipline is what makes known_safe_cells_ correct to key by
     // cellIndex(center). Continuous, generally off-grid queries must use
-    // isPathSafe below instead, never this.
-    [[nodiscard]] bool isPositionSafe(const Position3D& center) const;
+    // isPathSafe below instead, never this. `exempt` is only ever consulted
+    // as a fallback when the cell isn't genuinely safe, and that fallback
+    // result is deliberately never cached into known_safe_cells_ - see
+    // classifyBlockerNear's header comment for why.
+    [[nodiscard]] bool isPositionSafe(const Position3D& center,
+                                      const std::map<std::array<long, 3>, double>& exempt = {}) const;
 
     // Segment-safety test for the live leg from `from` (the drone's actual,
     // possibly off-grid-center position) to `to` - samples classifyBlockerNear
@@ -188,7 +236,8 @@ private:
     // the same reason: each point-check's check_r margin already covers more
     // than one sample spacing around every sample point, so there is no gap
     // a thin wall could hide in between samples.
-    [[nodiscard]] bool isPathSafe(const Position3D& from, const Position3D& to) const;
+    [[nodiscard]] bool isPathSafe(const Position3D& from, const Position3D& to,
+                                  const std::map<std::array<long, 3>, double>& exempt = {}) const;
 
     // Horizontal-only bearing from `from` to `to` - used to close the
     // horizontal gap toward a waypoint via the drone's actual heading,
@@ -289,6 +338,13 @@ private:
     // every "sweep here" call site (arrival at a chosen vantage, bootstrap/
     // boxed-in, and the defensive fallback below).
     types::MappingStepCommand beginSweepAndPopFirst();
+
+    // TEMP (debugging aid, not part of the design): writes the current
+    // output_map_ state as a numbered .npy snapshot plus an index.jsonl
+    // entry - a no-op unless MAPPING_DEBUG_SNAPSHOTS names a directory. Lets
+    // scripts/snapshots_to_viewer.py render a step-by-step GUI of a run.
+    mutable std::size_t snapshot_counter_ = 0;
+    void dumpDebugSnapshot(std::size_t step_index, const Position3D& drone_pos) const;
 };
 
 } // namespace drone_mapper

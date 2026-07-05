@@ -6,8 +6,15 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
 #include <map>
 #include <optional>
+#include <sstream>
+#include <string>
 #include <vector>
 
 namespace drone_mapper {
@@ -62,6 +69,30 @@ types::MappingStepCommand elevateCommand(double signed_distance_cm) {
 
 // Fixed altitude bands for the scan-in-place sweep - see buildScanDirections.
 constexpr std::array<double, 3> kEquatorialBandsDeg{-45.0, 0.0, 45.0};
+
+// Writes a minimal, valid .npy file (version 1.0, single unsigned byte per
+// element, C order) - debug-only, used solely by dumpDebugSnapshot.
+void writeNpyU1(const std::filesystem::path& path, std::size_t sx, std::size_t sy, std::size_t sz,
+                const std::vector<std::uint8_t>& data) {
+    std::ostringstream header_stream;
+    header_stream << "{'descr': '|u1', 'fortran_order': False, 'shape': (" << sx << ", " << sy << ", " << sz
+                  << "), }";
+    std::string header = header_stream.str();
+    const std::size_t prefix_before_header = 6 + 2 + 2;
+    std::size_t total = prefix_before_header + header.size() + 1;
+    const std::size_t pad = (64 - (total % 64)) % 64;
+    header.append(pad, ' ');
+    header += '\n';
+
+    std::ofstream out(path, std::ios::binary);
+    out.write("\x93NUMPY", 6);
+    const char version[2] = {1, 0};
+    out.write(version, 2);
+    const auto header_len = static_cast<std::uint16_t>(header.size());
+    out.write(reinterpret_cast<const char*>(&header_len), sizeof(header_len));
+    out.write(header.data(), static_cast<std::streamsize>(header.size()));
+    out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+}
 
 } // namespace
 
@@ -151,18 +182,26 @@ std::vector<Orientation> MappingAlgorithmImpl::buildScanDirections() const {
 // Single, strict safety authority - see the header comment for the full
 // history of how this arrived at true continuous geometry, deliberately kept
 // identical to MockMovement::checkPointCollision's real collision math.
-bool MappingAlgorithmImpl::isPositionSafe(const Position3D& center) const {
-    return !nearestUnsafeCell(center).has_value();
+bool MappingAlgorithmImpl::isPositionSafe(const Position3D& center,
+                                          const std::map<std::array<long, 3>, double>& exempt) const {
+    return !nearestUnsafeCell(center, exempt).has_value();
 }
 
 // True geometric sphere-vs-box proximity check against nearby cells not
-// classified Empty - see the header comment. Searches a bounded neighborhood
-// (radius/resolution cells out, +1 for safety) using each candidate cell's
-// own bounds (not just its center), clamping the drone's position into that
-// box - the standard sphere-vs-AABB overlap test, same math the debug GUI's
-// footprint rendering uses (scripts/snapshots_to_viewer.py) and
-// MockMovement's own checkPointCollision (src/MockMovement.cpp).
-std::optional<Position3D> MappingAlgorithmImpl::nearestUnsafeCell(const Position3D& center) const {
+// classified Empty and not forgiven by `exempt` - see the class header.
+// `exempt` maps a cell index to the squared distance it was from the drone's
+// live position when the exemption was granted (see nearbyNonEmptyCells); a
+// sample is only forgiven if it is no *closer* to that cell than the drone
+// already was (monotonic distance - see nearbyNonEmptyCells' header comment
+// for why a plain "forgiven or not" set isn't enough on its own). Searches a
+// bounded neighborhood (radius/resolution cells out, +1 for safety) using
+// each candidate cell's own bounds (not just its center), clamping the
+// drone's position into that box - the standard sphere-vs-AABB overlap test,
+// same math the debug GUI's footprint rendering uses
+// (scripts/snapshots_to_viewer.py) and MockMovement's own
+// checkPointCollision (src/MockMovement.cpp).
+std::optional<Position3D> MappingAlgorithmImpl::nearestUnsafeCell(
+        const Position3D& center, const std::map<std::array<long, 3>, double>& exempt) const {
     const auto& config = output_map_.getMapConfig();
     const double res_cm = config.resolution.force_numerical_value_in(cm);
     const double check_r = drone_config_.radius.force_numerical_value_in(cm) + res_cm * 0.5;
@@ -182,9 +221,10 @@ std::optional<Position3D> MappingAlgorithmImpl::nearestUnsafeCell(const Position
     for (long dx = -steps; dx <= steps; ++dx) {
         for (long dy = -steps; dy <= steps; ++dy) {
             for (long dz = -steps; dz <= steps; ++dz) {
-                const double x_min = ox + static_cast<double>(cix + dx) * res_cm;
-                const double y_min = oy + static_cast<double>(ciy + dy) * res_cm;
-                const double z_min = oz + static_cast<double>(ciz + dz) * res_cm;
+                const std::array<long, 3> index{cix + dx, ciy + dy, ciz + dz};
+                const double x_min = ox + static_cast<double>(index[0]) * res_cm;
+                const double y_min = oy + static_cast<double>(index[1]) * res_cm;
+                const double z_min = oz + static_cast<double>(index[2]) * res_cm;
                 const double x_max = x_min + res_cm;
                 const double y_max = y_min + res_cm;
                 const double z_max = z_min + res_cm;
@@ -207,12 +247,90 @@ std::optional<Position3D> MappingAlgorithmImpl::nearestUnsafeCell(const Position
                 const double dist_sq = (cx - clamped_x) * (cx - clamped_x)
                     + (cy - clamped_y) * (cy - clamped_y) + (cz - clamped_z) * (cz - clamped_z);
                 if (dist_sq < check_r_sq) {
+                    const auto exempt_it = exempt.find(index);
+                    if (exempt_it != exempt.end() && dist_sq >= exempt_it->second) {
+                        continue; // forgiven: no closer than when the exemption was granted.
+                    }
                     return cell_center;
                 }
             }
         }
     }
     return std::nullopt;
+}
+
+// Collects every non-Empty cell within check_r of `center` (unlike
+// nearestUnsafeCell, which stops at the first one) - used to build the
+// per-call exemption set (see the class header's "self-adjacent hazard"
+// note): a hazard already within the drone's own safety margin at its
+// actual current position isn't a new risk, so it's exempted for this one
+// decision (isPathSafe/findNextVantage), recomputed fresh from the live
+// position every time - never cached, never permanent, so a genuinely new
+// hazard elsewhere is still fully blocking, and moving far enough away
+// re-exposes the drone to needing this same territory to be genuinely safe
+// again.
+std::map<std::array<long, 3>, double> MappingAlgorithmImpl::nearbyNonEmptyCells(const Position3D& center) const {
+    const auto& config = output_map_.getMapConfig();
+    const double res_cm = config.resolution.force_numerical_value_in(cm);
+    const double check_r = drone_config_.radius.force_numerical_value_in(cm) + res_cm * 0.5;
+    const double ox = config.offset.x.force_numerical_value_in(cm);
+    const double oy = config.offset.y.force_numerical_value_in(cm);
+    const double oz = config.offset.z.force_numerical_value_in(cm);
+    const double cx = center.x.force_numerical_value_in(cm);
+    const double cy = center.y.force_numerical_value_in(cm);
+    const double cz = center.z.force_numerical_value_in(cm);
+
+    const auto steps = static_cast<long>(std::ceil(check_r / res_cm)) + 1;
+    const auto cix = static_cast<long>(std::floor((cx - ox) / res_cm));
+    const auto ciy = static_cast<long>(std::floor((cy - oy) / res_cm));
+    const auto ciz = static_cast<long>(std::floor((cz - oz) / res_cm));
+    const double check_r_sq = check_r * check_r;
+
+    std::map<std::array<long, 3>, double> result;
+    for (long dx = -steps; dx <= steps; ++dx) {
+        for (long dy = -steps; dy <= steps; ++dy) {
+            for (long dz = -steps; dz <= steps; ++dz) {
+                const std::array<long, 3> index{cix + dx, ciy + dy, ciz + dz};
+                const double x_min = ox + static_cast<double>(index[0]) * res_cm;
+                const double y_min = oy + static_cast<double>(index[1]) * res_cm;
+                const double z_min = oz + static_cast<double>(index[2]) * res_cm;
+                const double x_max = x_min + res_cm;
+                const double y_max = y_min + res_cm;
+                const double z_max = z_min + res_cm;
+
+                const Position3D cell_center{
+                    ((x_min + x_max) * 0.5) * x_extent[cm],
+                    ((y_min + y_max) * 0.5) * y_extent[cm],
+                    ((z_min + z_max) * 0.5) * z_extent[cm],
+                };
+                // Only PotentiallyOccupied is eligible for exemption - it's
+                // the specific ambiguous case this exists for (a lidar beam
+                // too close to measure precisely, see the class header's
+                // "self-adjacent hazard" note). Occupied is confirmed ground
+                // truth and must never be forgiven (or MockMovement's real
+                // physics would reject the resulting movement outright);
+                // Unmapped is genuinely unexplored, not a resolved
+                // ambiguity, so it stays unsafe too.
+                if (output_map_.atVoxel(cell_center) != types::VoxelOccupancy::PotentiallyOccupied) {
+                    continue;
+                }
+
+                const double clamped_x = std::min(std::max(cx, x_min), x_max);
+                const double clamped_y = std::min(std::max(cy, y_min), y_max);
+                const double clamped_z = std::min(std::max(cz, z_min), z_max);
+                const double dist_sq = (cx - clamped_x) * (cx - clamped_x)
+                    + (cy - clamped_y) * (cy - clamped_y) + (cz - clamped_z) * (cz - clamped_z);
+                if (dist_sq < check_r_sq) {
+                    // Store the distance this cell was from `center` right
+                    // now - the exemption only ever holds for samples that
+                    // stay this far away or farther (see nearestUnsafeCell's
+                    // monotonic check), never for creeping closer.
+                    result.emplace(index, dist_sq);
+                }
+            }
+        }
+    }
+    return result;
 }
 
 // Scoped fix for one specific candidacy blind spot - see the header comment
@@ -274,14 +392,15 @@ bool MappingAlgorithmImpl::hasUnmappedNearby(const Position3D& center) const {
 
 // Mirrors MockMovement::checkCollision: samples isPositionSafe along the
 // straight line from start to end at resolution spacing.
-bool MappingAlgorithmImpl::isPathSafe(const Position3D& start, const Position3D& end) const {
+bool MappingAlgorithmImpl::isPathSafe(const Position3D& start, const Position3D& end,
+                                      const std::map<std::array<long, 3>, double>& exempt) const {
     const double dx_cm = (end.x - start.x).force_numerical_value_in(cm);
     const double dy_cm = (end.y - start.y).force_numerical_value_in(cm);
     const double dz_cm = (end.z - start.z).force_numerical_value_in(cm);
     const double total_cm = std::sqrt(dx_cm * dx_cm + dy_cm * dy_cm + dz_cm * dz_cm);
 
     if (total_cm < 1e-9) {
-        return isPositionSafe(end);
+        return isPositionSafe(end, exempt);
     }
 
     const double res_cm = output_map_.getMapConfig().resolution.force_numerical_value_in(cm);
@@ -293,7 +412,7 @@ bool MappingAlgorithmImpl::isPathSafe(const Position3D& start, const Position3D&
             start.y + t * dy_cm * y_extent[cm],
             start.z + t * dz_cm * z_extent[cm],
         };
-        if (!isPositionSafe(sample)) {
+        if (!isPositionSafe(sample, exempt)) {
             return false;
         }
     }
@@ -361,6 +480,15 @@ MappingAlgorithmImpl::LegPlan MappingAlgorithmImpl::planLeg(const Position3D& st
     plan.end_position = start;
     plan.end_heading = start_heading;
 
+    // A hazard already within the drone's own safety margin at its actual
+    // current position (`start`) isn't a new risk - see the class header's
+    // "self-adjacent hazard" note and nearbyNonEmptyCells' own comment.
+    // Computed once from `start` (the drone's real live position when this
+    // leg begins), not recomputed per chunk as `current` advances, since a
+    // chunk's predicted position is still hypothetical until it actually
+    // passes this check.
+    const auto exempt = nearbyNonEmptyCells(start);
+
     const double max_rot_deg = drone_config_.max_rotate.force_numerical_value_in(deg);
     const double max_advance_cm = drone_config_.max_advance.force_numerical_value_in(cm);
     const double max_elevate_cm = drone_config_.max_elevate.force_numerical_value_in(cm);
@@ -399,7 +527,7 @@ MappingAlgorithmImpl::LegPlan MappingAlgorithmImpl::planLeg(const Position3D& st
         while (remaining_horizontal > 1e-6) {
             const double chunk = std::min(remaining_horizontal, max_advance_cm);
             const Position3D predicted = predictAdvance(current, heading, chunk * cm);
-            if (!isPathSafe(current, predicted)) {
+            if (!isPathSafe(current, predicted, exempt)) {
                 break;
             }
             plan.commands.push_back(advanceCommand(chunk));
@@ -429,7 +557,7 @@ MappingAlgorithmImpl::LegPlan MappingAlgorithmImpl::planLeg(const Position3D& st
         while (remaining_abs > 1e-6) {
             const double chunk = std::min(remaining_abs, max_elevate_cm);
             const Position3D predicted = predictElevate(current, sign * chunk * cm);
-            if (!isPathSafe(current, predicted)) {
+            if (!isPathSafe(current, predicted, exempt)) {
                 break;
             }
             plan.commands.push_back(elevateCommand(sign * chunk));
@@ -583,6 +711,16 @@ std::optional<std::vector<MappingAlgorithmImpl::Waypoint>> MappingAlgorithmImpl:
     // boxed-in handling for that case).
     std::map<std::array<long, 3>, std::size_t> candidate_dist;
 
+    // See planLeg's identical use and nearbyNonEmptyCells' own comment: a
+    // hazard already within the drone's own safety margin at its actual
+    // live position (`from`) isn't a new risk, so the safe graph is allowed
+    // to grow past it too - otherwise the BFS could never even leave a
+    // resting spot sitting next to one of these (see the class header).
+    // Deliberately NOT merged into known_safe_cells_ below: this exemption
+    // is only valid relative to `from`, not a permanent property of the
+    // cell, so it must be re-derived fresh on every call.
+    const auto exempt = nearbyNonEmptyCells(from);
+
     while (!queue.empty()) {
         const auto current = queue.front();
         queue.pop_front();
@@ -608,8 +746,15 @@ std::optional<std::vector<MappingAlgorithmImpl::Waypoint>> MappingAlgorithmImpl:
             if (!cached_safe) {
                 blocker = nearestUnsafeCell(neighbor_center);
             }
-            if (cached_safe || !blocker.has_value()) {
-                if (!cached_safe) {
+            // A blocker that's only in range because of a hazard already
+            // tolerated at `from` isn't a real obstacle for growing the
+            // safe graph from here - see `exempt`'s own comment above. Not
+            // cached (see there for why): safe_via_exemption is deliberately
+            // excluded from known_safe_cells_.
+            const bool safe_via_exemption =
+                !cached_safe && blocker.has_value() && !nearestUnsafeCell(neighbor_center, exempt).has_value();
+            if (cached_safe || !blocker.has_value() || safe_via_exemption) {
+                if (!cached_safe && !safe_via_exemption) {
                     known_safe_cells_.insert(neighbor);
                 }
                 parent[neighbor] = current;
@@ -725,11 +870,96 @@ bool MappingAlgorithmImpl::anyUnmappedVoxelRemains() const {
     return false;
 }
 
+namespace {
+std::string jsonPos(const Position3D& p) {
+    std::ostringstream oss;
+    oss.precision(17);
+    oss << "[" << p.x.force_numerical_value_in(cm) << "," << p.y.force_numerical_value_in(cm)
+        << "," << p.z.force_numerical_value_in(cm) << "]";
+    return oss.str();
+}
+} // namespace
+
+void MappingAlgorithmImpl::dumpDebugSnapshot(std::size_t step_index, const Position3D& drone_pos) const {
+    const char* const dir = std::getenv("MAPPING_DEBUG_SNAPSHOTS");
+    if (dir == nullptr) {
+        return;
+    }
+    std::filesystem::create_directories(dir);
+
+    const auto& config = output_map_.getMapConfig();
+    const auto& b = config.boundaries;
+    const double res = config.resolution.force_numerical_value_in(cm);
+    const double ox = config.offset.x.force_numerical_value_in(cm);
+    const double oy = config.offset.y.force_numerical_value_in(cm);
+    const double oz = config.offset.z.force_numerical_value_in(cm);
+
+    const auto sx = static_cast<std::size_t>(std::ceil(
+        (b.max_x.force_numerical_value_in(cm) - b.min_x.force_numerical_value_in(cm)) / res));
+    const auto sy = static_cast<std::size_t>(std::ceil(
+        (b.max_y.force_numerical_value_in(cm) - b.min_y.force_numerical_value_in(cm)) / res));
+    const auto sz = static_cast<std::size_t>(std::ceil(
+        (b.max_height.force_numerical_value_in(cm) - b.min_height.force_numerical_value_in(cm)) / res));
+
+    std::vector<std::uint8_t> data(sx * sy * sz);
+    std::size_t i = 0;
+    for (std::size_t x = 0; x < sx; ++x) {
+        for (std::size_t y = 0; y < sy; ++y) {
+            for (std::size_t z = 0; z < sz; ++z) {
+                const Position3D pos{
+                    (ox + static_cast<double>(x) * res) * x_extent[cm],
+                    (oy + static_cast<double>(y) * res) * y_extent[cm],
+                    (oz + static_cast<double>(z) * res) * z_extent[cm],
+                };
+                data[i++] = static_cast<std::uint8_t>(static_cast<std::int8_t>(output_map_.atVoxel(pos)));
+            }
+        }
+    }
+
+    std::ostringstream name_stream;
+    name_stream << "snap_" << std::setfill('0') << std::setw(5) << snapshot_counter_ << ".npy";
+    const std::string filename = name_stream.str();
+    writeNpyU1(std::filesystem::path(dir) / filename, sx, sy, sz, data);
+
+    std::ostringstream index_line;
+    index_line << "{\"step\":" << step_index << ",\"pos\":" << jsonPos(drone_pos)
+               << ",\"file\":\"" << filename << "\""
+               << ",\"map_offset\":[" << ox << "," << oy << "," << oz << "]"
+               << ",\"map_resolution\":" << res
+               << ",\"drone_radius_cm\":" << drone_config_.radius.force_numerical_value_in(cm) << "}";
+    std::ofstream index_out(std::filesystem::path(dir) / "index.jsonl", std::ios::app);
+    index_out << index_line.str() << "\n";
+
+    ++snapshot_counter_;
+}
+
 types::MappingStepCommand MappingAlgorithmImpl::nextStep(const types::DroneState& state,
                                                          const types::LidarScanResult* latest_scan) {
     (void)latest_scan;
 
     const auto here_index = cellIndex(state.position);
+    dumpDebugSnapshot(state.step_index, state.position);
+
+    // Detects a movement DroneControlImpl couldn't actually execute (belief
+    // and real physics can structurally disagree - see DroneControlImpl's
+    // own comment on treating a rejected movement as a recoverable no-op,
+    // not mission-fatal): if the last command we issued was an
+    // advance/elevate expected to change position, but `state.position`
+    // came back unchanged, the queued rest of that leg is now stale
+    // (computed assuming a position we never actually reached) - drop it
+    // and let the normal candidate-selection path below replan fresh from
+    // where the drone genuinely is.
+    if (last_movement_from_.has_value()) {
+        const bool moved = (std::abs((state.position.x - last_movement_from_->x).force_numerical_value_in(cm)) > 1e-6)
+            || (std::abs((state.position.y - last_movement_from_->y).force_numerical_value_in(cm)) > 1e-6)
+            || (std::abs((state.position.z - last_movement_from_->z).force_numerical_value_in(cm)) > 1e-6);
+        if (!moved) {
+            pending_commands_.clear();
+            current_path_.reset();
+            path_index_ = 0;
+        }
+        last_movement_from_.reset();
+    }
 
     // Pops the next cone off scan_queue_ and emits it, marking here_index as
     // scanned_from_ once the sweep completes - the single sweep-stepping
@@ -756,11 +986,24 @@ types::MappingStepCommand MappingAlgorithmImpl::nextStep(const types::DroneState
         return popScanCone();
     }
 
+    // Records the position a just-issued advance/elevate command should move
+    // the drone away from, so the next call can tell whether it actually
+    // did (see the stale-plan check above). Rotate/Hover/scan-only commands
+    // never change position, so they're not tracked.
+    const auto markIfMovement = [&](const types::MappingStepCommand& cmd) {
+        if (cmd.movement.has_value()
+            && (cmd.movement->type == types::MovementCommandType::Advance
+                || cmd.movement->type == types::MovementCommandType::Elevate)) {
+            last_movement_from_ = state.position;
+        }
+        return cmd;
+    };
+
     // (2) Mid-leg: emit the next queued movement command.
     if (!pending_commands_.empty()) {
         const auto command = pending_commands_.front();
         pending_commands_.pop_front();
-        return command;
+        return markIfMovement(command);
     }
 
     // (3)+(4) Choose/follow a route to the next vantage.
@@ -850,7 +1093,7 @@ types::MappingStepCommand MappingAlgorithmImpl::nextStep(const types::DroneState
             pending_commands_ = std::move(plan.commands);
             const auto command = pending_commands_.front();
             pending_commands_.pop_front();
-            return command;
+            return markIfMovement(command);
         }
 
         // No progress possible - the belief map changed since this route

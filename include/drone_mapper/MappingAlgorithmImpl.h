@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <deque>
+#include <map>
 #include <optional>
 #include <set>
 #include <vector>
@@ -80,6 +81,16 @@ private:
     std::optional<std::vector<Waypoint>> current_path_{};
     std::size_t path_index_ = 0; // index into current_path_ of the next waypoint to reach
 
+    // Position an issued advance/elevate command was expected to move the
+    // drone away from - set right before returning such a command, checked
+    // at the top of the next nextStep() call. See DroneControlImpl's own
+    // comment: a rejected movement (belief and real physics can
+    // structurally disagree) is recoverable, not mission-fatal, but the
+    // rest of an in-progress leg's queued commands become stale once one of
+    // them didn't actually happen - this is what lets nextStep detect that
+    // and replan instead of blindly continuing.
+    std::optional<Position3D> last_movement_from_{};
+
     // ---- Vantage-selection heuristics (see findNextVantage) ----
     // Minimum Unmapped cells (within lidar range) a border cell must see to
     // be worth stopping at - the sole knob controlling vantage density and
@@ -114,22 +125,64 @@ private:
     // centered there is provably clear. See PLAN.md for the full design
     // writeup, including the fixture-clearance findings that motivated
     // continuous (not grid-inflated) geometry.
-    [[nodiscard]] bool isPositionSafe(const Position3D& center) const;
+    //
+    // SELF-ADJACENT HAZARD: a lidar beam that hits an obstacle closer than
+    // the lidar's own z_min reports a zero-distance ("too close to measure")
+    // reading, which marks that beam's near segment PotentiallyOccupied -
+    // including, often, cells within the drone's own current safety margin
+    // (e.g. a straight-down beam when the drone is flying lower than z_min
+    // above the floor). Without `exempt`, that self-inflicted ambiguity
+    // permanently unsafes the drone's own resting spot, so isPathSafe's
+    // very first sample can never pass and the drone can never move at all
+    // (found via a real reproduction: house_mission_lower, drone spawns
+    // 10cm above the floor with a 20cm lidar z_min). `exempt` maps a
+    // PotentiallyOccupied cell already within check_r of the drone's actual
+    // current live position (see nearbyNonEmptyCells) to how far it was at
+    // that moment - excluding exactly that self-inflicted hazard from
+    // counting as unsafe, without weakening safety anywhere else: a
+    // genuinely new hazard elsewhere is never in `exempt` and still fully
+    // blocks, and a forgiven cell only stays forgiven for samples that don't
+    // creep *closer* to it than the drone already was (a plain "forgiven or
+    // not" set let the drone gradually approach a real hazard one step at a
+    // time, each step individually "close to wherever it currently was" -
+    // found via a real reproduction: SimpleFrontierMappingAlgorithmImpl,
+    // drone_large + lidar_short, ended in an actual MockMovement collision).
+    // Defaults to empty (no exemption) for callers not evaluating movement
+    // from a live position.
+    [[nodiscard]] bool isPositionSafe(const Position3D& center,
+                                      const std::map<std::array<long, 3>, double>& exempt = {}) const;
 
     // True geometric sphere-vs-box proximity check against nearby cells not
-    // classified Empty - the sole test behind isPositionSafe.
-    // Searches a bounded neighborhood (radius/resolution cells out, +1 for
-    // safety) using each candidate cell's own true bounds, clamping the
-    // drone's position into that box - the standard sphere-vs-AABB overlap
-    // test, same math the debug GUI's footprint rendering uses
+    // classified Empty and not forgiven by `exempt` (see isPositionSafe's
+    // header comment) - the sole test behind isPositionSafe. Searches a
+    // bounded neighborhood (radius/resolution cells out, +1 for safety)
+    // using each candidate cell's own true bounds, clamping the drone's
+    // position into that box - the standard sphere-vs-AABB overlap test,
+    // same math the debug GUI's footprint rendering uses
     // (scripts/snapshots_to_viewer.py) and MockMovement's own
     // checkPointCollision (src/MockMovement.cpp). Returns the offending
     // cell's center if the drone's collision sphere (check_r = radius + half
     // a voxel) would overlap it, else std::nullopt.
-    [[nodiscard]] std::optional<Position3D> nearestUnsafeCell(const Position3D& center) const;
+    [[nodiscard]] std::optional<Position3D> nearestUnsafeCell(
+        const Position3D& center, const std::map<std::array<long, 3>, double>& exempt = {}) const;
+
+    // Collects every PotentiallyOccupied cell within check_r of `center`
+    // (unlike nearestUnsafeCell, which stops at the first non-Empty cell of
+    // any kind) - builds the per-call `exempt` map from a live position,
+    // keyed by cell index with the squared distance from `center` at capture
+    // time (see isPositionSafe's header comment for why that distance
+    // matters). Never cached, never permanent: recomputed fresh from
+    // wherever the drone actually is right now, so it only ever forgives
+    // what's near the drone's real current spot, not a lasting property of
+    // any cell. Only PotentiallyOccupied is ever eligible - Occupied is
+    // confirmed ground truth and must never be forgiven, Unmapped is
+    // genuinely unexplored, not a resolved ambiguity.
+    [[nodiscard]] std::map<std::array<long, 3>, double> nearbyNonEmptyCells(const Position3D& center) const;
+
     // Mirrors MockMovement::checkCollision: samples isPositionSafe along the
     // straight line from start to end at resolution spacing.
-    [[nodiscard]] bool isPathSafe(const Position3D& start, const Position3D& end) const;
+    [[nodiscard]] bool isPathSafe(const Position3D& start, const Position3D& end,
+                                  const std::map<std::array<long, 3>, double>& exempt = {}) const;
 
     // Answers a narrower question than nearestUnsafeCell: does *any* Unmapped
     // cell exist within the same check_r-sized neighborhood around `center`,
@@ -239,6 +292,13 @@ private:
     // for movement/collision decisions).
     [[nodiscard]] std::array<long, 3> cellIndex(const Position3D& pos) const;
     [[nodiscard]] Position3D cellCenter(const std::array<long, 3>& index) const;
+
+    // TEMP (debugging aid, not part of the design): writes the current
+    // output_map_ state as a numbered .npy snapshot plus an index.jsonl
+    // entry - a no-op unless MAPPING_DEBUG_SNAPSHOTS names a directory. Lets
+    // scripts/snapshots_to_viewer.py render a step-by-step GUI of a run.
+    mutable std::size_t snapshot_counter_ = 0;
+    void dumpDebugSnapshot(std::size_t step_index, const Position3D& drone_pos) const;
 };
 
 } // namespace drone_mapper
