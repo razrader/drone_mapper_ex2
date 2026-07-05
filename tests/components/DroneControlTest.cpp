@@ -64,7 +64,7 @@ struct Fixture {
                                                                            types::VoxelOccupancy::Unmapped);
     MockGPS gps{droneStart(), east(), kResolutionCm * cm};
     types::DroneConfigData drone_config = makeDroneConfig();
-    MockMovement movement{gps, *hidden_map, drone_config};
+    MockMovement movement{gps, *hidden_map, drone_config, kResolutionCm * cm};
     MockLidar lidar{makeLidarConfig(), *hidden_map, gps};
 
     std::unique_ptr<test_support::FakeMappingAlgorithm> algorithm;

@@ -1,4 +1,5 @@
 #include <drone_mapper/io/YamlParser.h>
+#include <drone_mapper/io/YamlBoundsParser.h>
 
 #include <yaml-cpp/yaml.h>
 
@@ -16,67 +17,13 @@ static std::filesystem::path resolve(const std::filesystem::path& base_dir,
     return base_dir / p;
 }
 
-// Parses x/y/height boundary nodes into MappingBounds.
-static types::MappingBounds parseBoundaries(const YAML::Node& node) {
-    const auto& xb = node["x_boundary"];
-    const auto& yb = node["y_boundary"];
-    const auto& hb = node["height_boundary"];
-    return types::MappingBounds{
-        xb["min_cm"].as<double>() * x_extent[cm],
-        xb["max_cm"].as<double>() * x_extent[cm],
-        yb["min_cm"].as<double>() * y_extent[cm],
-        yb["max_cm"].as<double>() * y_extent[cm],
-        hb["min_cm"].as<double>() * z_extent[cm],
-        hb["max_cm"].as<double>() * z_extent[cm],
-    };
-}
-
-// ============================================================================
-// map_axes_offset semantics — READ THIS BEFORE TOUCHING offset-related code.
-//
-// `map_axes_offset` places the hidden map's *local* origin (0,0,0) at a given
-// *world* coordinate (see the assignment doc's own comment on the field:
-// "Turns (0,0,0)-> (x_offset,y_offset,height_offset)"). SimulationConfigData's
-// map_offset already gets threaded into buildHiddenMapConfig()
-// (SimulationRunFactoryImpl.cpp) so the hidden map itself is built directly
-// in this offset world frame - that part was already correct.
-//
-// The bug this section fixes: `initial_drone_position` (parsed here) and each
-// mission's `boundaries` (parsed by loadMissionConfig, combined with a
-// specific simulation's offset in loadComposition below) were being treated
-// as *independent* absolute-world coordinates, with map_offset never applied
-// to either. Whenever a simulation's offset is (0,0,0) this is invisible
-// (offset+x == x) - which is why it went unnoticed by every fixture built
-// earlier in this project (test_configs/, the room scratch fixtures) - but
-// for any simulation with a nonzero offset, the drone would start, and the
-// mission would explore, in completely the wrong region relative to where
-// the hidden map's actual content was placed.
-//
-// Found while investigating why `inputs/simulation/house_simulation.yaml`
-// (map_axes_offset.height_offset: 150) scored 0 against the course-provided
-// benchmark map: the mission's own height_boundary (e.g. [0,60]) never
-// overlaps the hidden map's real world Z-range ([150,460], derived from
-// buildHiddenMapConfig = offset + [0, shape_z*resolution]), so every query
-// the drone could possibly make landed OutOfBounds against the hidden map -
-// nothing was ever resolved to Empty/Occupied. Direct voxel-layer inspection
-// of the map confirmed the actual house structure (solid ground, two floors,
-// roof) sits entirely within that [150,460] world range, matching the
-// assignment's own textual description of the map's floor heights.
-//
-// Confirming evidence this is the intended semantics, not just a fixture
-// authoring mistake: the assignment spec's own "Single Simulation" example
-// has the *exact same pattern* - initial_drone_position.height_cm: 150
-// alongside map_axes_offset.height_offset: 1500. Read as independent
-// absolute coordinates, the example's own drone would start 1350cm below
-// where its own map is placed - the same nonsensical mismatch. The only
-// reading under which the assignment's own example makes sense is:
-// initial_drone_position and mission boundaries are meant to be relative to
-// map_axes_offset, i.e. `world_position = local_position + map_axes_offset`.
-//
-// See PLAN.md's "map_axes_offset semantics" entry and CLAUDE.md for the same
-// writeup kept in sync, so this reasoning survives independently of this
-// comment.
-// ============================================================================
+// map_axes_offset semantics: world_position = local_position + map_axes_offset.
+// `initial_drone_position` and mission `boundaries` are written in the map's
+// local frame and must be shifted into world coordinates here; the hidden
+// map itself is already built directly in the offset world frame by
+// buildHiddenMapConfig() (SimulationRunFactoryImpl.cpp), so it needs no
+// shift of its own. See PLAN.md's "map_axes_offset semantics" entry for the
+// evidence (course-provided benchmark map, assignment spec's own example).
 
 // Adds a world-space offset to a local position, per the semantics above.
 static Position3D applyOffset(const Position3D& local, const Position3D& offset) {
@@ -101,19 +48,11 @@ static types::MappingBounds applyOffset(const types::MappingBounds& bounds, cons
     };
 }
 
-// Parses simulation config. map_axes_offset location: UNCONFIRMED ASSUMPTION,
-// see the "map_axes_offset semantics" comment above parseBoundaries. The
-// assignment doc's own example shows map_axes_offset as a YAML sibling of
-// simulation_config (root level), but that doc has at least one demonstrably
-// broken indentation example elsewhere (a height_boundary field rendered at
-// column 0, structurally disconnected from its parent) - so its indentation
-// isn't trustworthy evidence either way. Chosen for now: nested inside
-// simulation_config, matching how the course-provided inputs/ fixture files
-// (house_simulation.yaml etc.) actually wrote it - our best guess is that
-// those reflect the real intended format, pending a course forum answer. If
-// that answer contradicts this, swap `sc["map_axes_offset"]` back to
-// `root["map_axes_offset"]` here - nothing else in this function depends on
-// which one is correct.
+// Parses simulation config. map_axes_offset is read nested inside
+// simulation_config (sc["map_axes_offset"]), matching every official
+// inputs/simulation/*.yaml fixture - the assignment doc's own example shows
+// it as a root-level sibling instead, but that example has an unrelated,
+// unambiguous indentation bug elsewhere, so it isn't reliable evidence.
 types::SimulationConfigData YamlParser::loadSimulationConfig(const std::filesystem::path& path) {
     return loadSimulationConfig(path, path.parent_path());
 }
@@ -251,7 +190,18 @@ types::SimulationCompositionData YamlParser::loadComposition(const std::filesyst
 
             missions.push_back(std::move(mission_config));
         }
+        // A yaml-cpp range-for over a missing/empty key silently iterates
+        // zero times rather than throwing - so a composition file that lost
+        // (or never had) a simulation's mission_configs list would otherwise
+        // silently run that simulation against zero missions instead of
+        // failing loudly.
+        if (missions.empty()) {
+            throw std::runtime_error("Simulation '" + sim_path.string() + "' has no mission_configs in " + path.string());
+        }
         sim_mission_groups.emplace_back(std::move(sim_config), std::move(missions));
+    }
+    if (sim_mission_groups.empty()) {
+        throw std::runtime_error("Composition has no simulations in " + path.string());
     }
 
     // Parse drone configs.
@@ -260,12 +210,18 @@ types::SimulationCompositionData YamlParser::loadComposition(const std::filesyst
         auto drone_path = resolve(base_dir, drone_node.as<std::string>());
         drones.push_back(loadDroneConfig(drone_path));
     }
+    if (drones.empty()) {
+        throw std::runtime_error("Composition has no drone_configs in " + path.string());
+    }
 
     // Parse lidar configs.
     std::vector<types::LidarConfigData> lidars;
     for (const auto& lidar_node : sc["lidar_configs"]) {
         auto lidar_path = resolve(base_dir, lidar_node.as<std::string>());
         lidars.push_back(loadLidarConfig(lidar_path));
+    }
+    if (lidars.empty()) {
+        throw std::runtime_error("Composition has no lidar_configs in " + path.string());
     }
 
     return types::SimulationCompositionData{

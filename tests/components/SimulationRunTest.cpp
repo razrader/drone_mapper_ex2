@@ -10,6 +10,8 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
+
 // Component test for SimulationRunImpl. MissionControl's own loop behavior
 // is covered by MissionControlTest.cpp - here it's replaced with
 // FakeMissionControl so we isolate SimulationRun's own responsibilities:
@@ -71,7 +73,8 @@ struct Fixture {
                                                         truth_resolution_cm * cm, hidden_fill)),
           output_map_raw(test_support::makeSyntheticMap(kMapCells, kMapCells, kMapCells,
                                                         output_map_resolution_cm * cm, output_fill)) {
-        auto movement = std::make_unique<MockMovement>(gps, *hidden_map_raw, drone_config);
+        auto movement = std::make_unique<MockMovement>(gps, *hidden_map_raw, drone_config,
+                                                       output_map_resolution_cm * cm);
         auto lidar = std::make_unique<MockLidar>(lidar_config, *hidden_map_raw, gps);
         auto mapping_algorithm = std::make_unique<test_support::FakeMappingAlgorithm>(
             mission_config, lidar_config, drone_config, *output_map_raw,
@@ -129,6 +132,47 @@ TEST(SimulationRun, MissionResultFromMissionControlIsForwardedUnchanged) {
     EXPECT_EQ(result.mission_results.front().steps, 42u);
     ASSERT_EQ(result.mission_results.front().errors.size(), 1u);
     EXPECT_EQ(result.mission_results.front().errors.front().code, "CODE");
+    // Per spec: a run that ends in Error must score -1 - see the dedicated
+    // test below for why this can't be coincidental (identical maps here
+    // would otherwise legitimately score 100).
+    EXPECT_DOUBLE_EQ(result.mission_score, -1.0);
+}
+
+// Same rule as above, but with hidden/output maps that would score 0 (not
+// -1) if the Error status were ignored and MapsComparison ran anyway -
+// proves the -1 is forced by the Error status itself, not a coincidence of
+// whatever the output map happens to contain at the moment of failure.
+TEST(SimulationRun, ErrorStatusMissionScoresNegativeOneEvenWhenTheOutputMapWouldOtherwiseScoreDifferently) {
+    Fixture fixture(10.0, 10.0, 1.0, 10.0, types::VoxelOccupancy::Empty, types::VoxelOccupancy::Occupied,
+                    types::MissionRunResult{types::MissionRunStatus::Error, 7, {types::ErrorRef{"CODE", "msg"}}});
+
+    const auto result = fixture.run_impl->run();
+    EXPECT_DOUBLE_EQ(result.mission_score, -1.0);
+}
+
+// A bug that swapped which config gets echoed back (e.g. simulation_config
+// and mission_config transposed, or a stale/default-constructed MapConfig
+// returned instead of the output map's real one) wouldn't be caught by any
+// of the tests above, which only look at mission_score/mission_results/
+// resolution_request_status - this pins down that every other
+// SimulationResult field is exactly what SimulationRunImpl was constructed
+// with, not just present.
+TEST(SimulationRun, ResultEchoesBackTheExactConfigsAndOutputPathItWasGivenNotStaleOrSwappedOnes) {
+    Fixture fixture(/*truth_res=*/10.0, /*gps_res=*/7.0, /*factor=*/1.0, /*output_res=*/10.0,
+                    types::VoxelOccupancy::Empty, types::VoxelOccupancy::Empty,
+                    types::MissionRunResult{types::MissionRunStatus::Completed, 3, {}});
+
+    const auto result = fixture.run_impl->run();
+
+    EXPECT_EQ(result.simulation_config.map_resolution.force_numerical_value_in(cm),
+             fixture.simulation_config.map_resolution.force_numerical_value_in(cm));
+    EXPECT_EQ(result.simulation_config.initial_drone_position.x,
+             fixture.simulation_config.initial_drone_position.x);
+    EXPECT_EQ(result.mission_config.gps_resolution.force_numerical_value_in(cm),
+             fixture.mission_config.gps_resolution.force_numerical_value_in(cm));
+    EXPECT_EQ(result.mission_config.max_steps, fixture.mission_config.max_steps);
+    EXPECT_EQ(result.output_map_file, std::filesystem::path("unused_output_path.npy"));
+    EXPECT_EQ(result.output_map_config.resolution.force_numerical_value_in(cm), 10.0);
 }
 
 TEST(SimulationRun, ResolutionExactlyMatchingRequestIsAccepted) {

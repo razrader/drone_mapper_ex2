@@ -3,9 +3,10 @@
 #include <drone_mapper/MissionControlImpl.h>
 #include <drone_mapper/MockGPS.h>
 #include <drone_mapper/MockLidar.h>
-#include <drone_mapper/MockMappingAlgorithm.h>
 #include <drone_mapper/MockMovement.h>
 #include <drone_mapper/SimulationRunImpl.h>
+
+#include <tests/support/MockMappingAlgorithm.h>
 
 #include <gtest/gtest.h>
 
@@ -17,10 +18,9 @@
 // a mock algorithm"): same real components as the production factory wires
 // up (MockGPS/MockMovement/MockLidar/DroneControlImpl/MissionControlImpl/
 // SimulationRunImpl over real Map3DImpl maps) but with MappingAlgorithmImpl
-// swapped for the deterministic MockMappingAlgorithm - per CLAUDE.md's
-// design note, that swap only ever happens in tests, never in the
-// production factory, so this graph is necessarily built by hand rather
-// than through SimulationRunFactoryImpl.
+// swapped for the deterministic MockMappingAlgorithm - that swap only ever
+// happens in tests, never in the production factory, so this graph is
+// necessarily built by hand rather than through SimulationRunFactoryImpl.
 
 namespace drone_mapper {
 namespace {
@@ -79,9 +79,9 @@ TEST(Integration, MockAlgorithmDrivesFullPipelineToCompletion) {
     auto gps = std::make_unique<MockGPS>(simulation.initial_drone_position,
                                          Orientation{simulation.initial_angle, 0.0 * altitude_angle[deg]},
                                          mission.gps_resolution);
-    auto movement = std::make_unique<MockMovement>(*gps, *hidden_map, drone);
+    auto movement = std::make_unique<MockMovement>(*gps, *hidden_map, drone, simulation.map_resolution);
     auto lidar = std::make_unique<MockLidar>(lidar_config, *hidden_map, *gps);
-    auto mapping_algorithm = std::make_unique<MockMappingAlgorithm>(mission, lidar_config, drone, *output_map);
+    auto mapping_algorithm = std::make_unique<test_support::MockMappingAlgorithm>(mission, lidar_config, drone, *output_map);
     auto drone_control = std::make_unique<DroneControlImpl>(
         drone, mission, *lidar, *gps, *movement, *output_map, *mapping_algorithm);
 

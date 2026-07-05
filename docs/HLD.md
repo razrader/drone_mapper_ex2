@@ -14,13 +14,12 @@ This document describes the high-level design of the drone mapping simulator. Al
 
 ## Implemented Components (beyond the skeleton's stubs)
 
-- `MappingAlgorithmImpl` is the production `IMappingAlgorithm`: a safe-graph vantage-exploration algorithm. It only ever plans movement through cells the belief map (the output map) proves are drone-safe (`isPositionSafe`, a true continuous sphere-vs-AABB check against `output_map_`, deliberately kept mathematically identical to `MockMovement`'s real collision math so the algorithm's belief about safety can never diverge from what the simulator actually enforces), picks the nearest safe cell that borders enough unmapped territory to be worth a stop (`findNextVantage`, a BFS over the safe graph with a configurable eligibility threshold), sweeps it with a fixed set of scan directions sized to the lidar's own field of view and the output map's resolution, and repeats until no further eligible territory is reachable.
-- `GreedyMappingAlgorithmImpl` and `SimpleFrontierMappingAlgorithmImpl` are two alternate `IMappingAlgorithm` implementations built for comparison during development (simpler frontier-following strategies, trading some coverage for a much smaller/easier-to-follow implementation). They are fully implemented, compiled, and unit-tested, but `SimulationRunFactoryImpl` always wires in `MappingAlgorithmImpl` for real runs - the alternates are reachable only through their own test suites.
+- `MappingAlgorithmImpl` is the production `IMappingAlgorithm`: a safe-graph frontier-exploration algorithm. It only ever plans movement through cells the belief map (the output map) proves are drone-safe (`isPositionSafe`, a true continuous sphere-vs-AABB check against `output_map_`, deliberately kept mathematically identical to `MockMovement`'s real collision math so the algorithm's belief about safety can never diverge from what the simulator actually enforces), incrementally grows a frontier of safe cells bordering unmapped territory (`growFrontier`), routes to the nearest eligible one (`pickNearestCandidate` + `routeTo`, a BFS over the safe-cell graph), sweeps it with a fixed set of scan directions sized to the lidar's own field of view and the output map's resolution, and repeats until no further eligible territory is reachable.
 - `MockMovement` (`IDroneMovement`) validates every requested movement against the drone's configured limits and real sphere-vs-AABB collision against the hidden map before allowing it, using the same continuous geometry as the mapping algorithm's own safety check.
-- `MockGPS` (`IGPS`) reports the drone's true position/heading, snapped to the mission's configured GPS resolution.
+- `MockGPS` (`IGPS`) reports the drone's true, exact position/heading; the configured GPS resolution is accepted but not currently applied to the reported values.
 - `YamlParser` (`io/YamlParser.h`) loads every YAML-defined config (simulation, mission, drone, lidar, and the top-level composition file that expands into the cartesian product `SimulationManager` runs). Nested file paths inside a composition resolve relative to the top-level composition file's own directory, not each nested file's directory.
 - `ComparisonConfigParser` loads the optional resolution/offset override consumed by `maps_comparison_main`.
-- `SimulationRunFactoryImpl::computeOutputResolution` decides the output map's actual resolution: only an exact match to the truth map's own resolution is ever accepted, everything else (coarser or finer) falls back to the truth resolution and is reported as `Ignored`/`IgnoredTooSmall` via `SimulationRunImpl::inferResolutionStatus`. Coarser requests are rejected because one output cell could span multiple truth cells with different ground truth. Finer requests are rejected because the mapping algorithm's belief-safety check treats any output voxel that isn't confirmed `Empty` (including `Unmapped`) as an obstacle, and at finer-than-truth resolution the lidar's fixed beam count leaves far more `Unmapped` gaps than a single scan vantage can close - accepting such a request causes the algorithm to falsely conclude an area is fully explored and stop early, independent of drone size.
+- `SimulationRunFactoryImpl::computeOutputResolution` decides the output map's actual resolution: a coarser-than-truth request is always rejected (one output cell could span multiple truth cells with different ground truth, silently discarding detail); a finer request is accepted only if it evenly divides the truth resolution within a bounded ratio. Anything rejected falls back to the truth resolution and is reported as `Ignored`/`IgnoredTooSmall` via `SimulationRunImpl::inferResolutionStatus`.
 - `SimulationRunFactoryImpl` also rejects an initial drone spawn position that geometrically collides with the hidden map before any run starts, and an `ErrorLogger` (constructed once per `SimulationManager::run()` call, kept open across all runs to avoid reopen overhead) logs mission-level and factory/construction-level errors as they occur.
 
 ## Map Geometry And Results
@@ -278,7 +277,8 @@ sequenceDiagram
     Factory->>Mission: construct with map and drone-control references
     Factory->>Run: transfer ownership plus configs/output path
 ```
-##  Mission Run Flow
+
+## Mission Run Flow
 
 ```mermaid
 sequenceDiagram
@@ -314,7 +314,7 @@ sequenceDiagram
 
 The first step calls `nextStep(state, nullptr)` because no LiDAR result exists yet. Each step command may request movement, a scan, both, or neither. If both are requested, movement is validated and executed first, then the scan is performed from the updated state and written into the output map.
 
-##  Single Simulation Run Flow
+## Single Simulation Run Flow
 
 ```mermaid
 sequenceDiagram
@@ -337,4 +337,4 @@ sequenceDiagram
 
 - `MapsComparison::compare()` scores voxel-by-voxel against the origin (hidden) map's own resolution grid; `Unmapped` voxels that are unreachable by the drone (behind walls) are scored as mismatches rather than excluded, since `compare()` does not receive the drone's start position for a reachability-aware exclusion pass.
 - Movement alone does not currently update the output map (only scans do), even though a successful move proves the traversed voxel was empty. This is a potential accuracy improvement, not a correctness bug.
-- The output-resolution policy (see above) only ever accepts an exact match to the truth resolution; supporting a genuinely finer accepted resolution would require the mapping algorithm's belief-safety check to distinguish "not yet scanned" from "confirmed unsafe" more precisely than it currently does.
+- `MockGPS`'s configured resolution is accepted but not applied to reported position/heading (see above) — it currently reports exact, unquantized values regardless of the configured precision.

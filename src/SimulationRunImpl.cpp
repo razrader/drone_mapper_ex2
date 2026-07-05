@@ -1,6 +1,7 @@
 #include <drone_mapper/SimulationRunImpl.h>
 
 #include <drone_mapper/MapsComparison.h>
+#include <drone_mapper/ScoringConstants.h>
 
 #include <cmath>
 #include <stdexcept>
@@ -48,6 +49,10 @@ SimulationRunImpl::SimulationRunImpl(std::unique_ptr<const IMap3D> hidden_map,
 // Implemented code
 // ============================================================
 
+namespace {
+constexpr double kResolutionEqualityEpsilonCm = 1e-9;
+} // namespace
+
 // Infers whether the factory accepted or denied the requested output resolution.
 types::ResolutionRequestStatus inferResolutionStatus(
         const types::MissionConfigData& mission,
@@ -58,7 +63,7 @@ types::ResolutionRequestStatus inferResolutionStatus(
     const double actual = actual_resolution.force_numerical_value_in(cm);
     const double truth = simulation.map_resolution.force_numerical_value_in(cm);
 
-    if (std::abs(requested - actual) < 1e-9) {
+    if (std::abs(requested - actual) < kResolutionEqualityEpsilonCm) {
         return types::ResolutionRequestStatus::Accepted;
     }
     if (requested > 0.0 && requested < truth) {
@@ -71,8 +76,19 @@ types::ResolutionRequestStatus inferResolutionStatus(
 types::SimulationResult SimulationRunImpl::run() {
     auto mission_result = mission_control_->runMission();
 
-    const auto scores = MapsComparison::compare(*hidden_map_, {output_map_.get()});
-    const double score = scores.empty() ? 0.0 : scores[0];
+    // Per spec: "if an error occurs during the run and the simulator can
+    // continue to the next scenario, the failed scenario should get the
+    // score -1". A mission that ran and ended in Error (e.g. a rejected
+    // movement) is exactly that case, not just a factory/construction-level
+    // exception (SimulationManager.cpp's own catch block already handles
+    // that earlier case) - comparing whatever partial output map existed at
+    // the moment of failure would silently misreport a real error as a
+    // (typically low, but not -1) score.
+    double score = kErrorScore;
+    if (mission_result.status != types::MissionRunStatus::Error) {
+        const auto scores = MapsComparison::compare(*hidden_map_, {output_map_.get()});
+        score = scores.empty() ? kMinScore : scores[0];
+    }
 
     const auto resolution_status = inferResolutionStatus(
         mission_config_, simulation_config_, output_map_->getMapConfig().resolution);

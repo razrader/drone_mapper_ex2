@@ -4,8 +4,8 @@ set(CMAKE_CXX_STANDARD 20)
 
 
 find_package(mp-units CONFIG REQUIRED)
-find_package(tinynpy CONFIG REQUIRED)
-find_package(yaml-cpp REQUIRED) # new!
+find_package(TinyNPY CONFIG REQUIRED)
+find_package(yaml-cpp REQUIRED)
 find_package(GTest CONFIG REQUIRED)
 
 add_library(drone_mapper
@@ -23,8 +23,8 @@ add_library(drone_mapper
     src/SimulationRunImpl.cpp
     src/io/YamlParser.cpp
     src/io/YamlReportWriter.cpp
+    src/io/ComparisonConfigParser.cpp
     src/ErrorLogger.cpp
-    src/MockMappingAlgorithm.cpp
 )
 
 target_compile_features(drone_mapper PUBLIC cxx_std_20)
@@ -61,20 +61,35 @@ target_link_libraries(example_yml PRIVATE yaml-cpp::yaml-cpp)
 # under tests/integration, shared fakes/fixtures under tests/support.
 add_executable(drone_mapper_simulation_test
     tests/support/SyntheticMap.cpp
+    tests/support/MappingPipelineHarness.cpp
     tests/support/FakeDroneControl.cpp
     tests/support/FakeSimulationRun.cpp
     tests/support/FakeMappingAlgorithm.cpp
     tests/support/FakeMissionControl.cpp
+    tests/support/MockMappingAlgorithm.cpp
     tests/components/MockLidarTest.cpp
+    tests/components/MockGPSTest.cpp
+    tests/components/MockMovementTest.cpp
+    tests/components/ScanResultToVoxelsTest.cpp
+    tests/components/Map3DImplTest.cpp
+    tests/components/ErrorLoggerTest.cpp
+    tests/components/YamlParserTest.cpp
     tests/components/MapsComparisonTest.cpp
     tests/components/MappingAlgorithmTest.cpp
     tests/components/DroneControlTest.cpp
     tests/components/MissionControlTest.cpp
     tests/components/SimulationRunTest.cpp
     tests/components/SimulationManagerTest.cpp
+    tests/components/SimulationRunFactoryImplTest.cpp
     tests/integration/RealAlgorithmIntegrationTest.cpp
     tests/integration/MockAlgorithmIntegrationTest.cpp
+    tests/integration/ErrorHandlingIntegrationTest.cpp
+    tests/integration/MappingAlgorithmOffGridSpawnRegressionTest.cpp
+    tests/integration/MappingAlgorithmConfigMatrixIntegrationTest.cpp
+    tests/integration/FullCompositionSmokeIntegrationTest.cpp
+    tests/integration/OutputMapShapeIntegrationTest.cpp
 )
+add_dependencies(drone_mapper_simulation_test drone_mapper_simulation)
 target_include_directories(drone_mapper_simulation_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(drone_mapper_simulation_test
     PRIVATE

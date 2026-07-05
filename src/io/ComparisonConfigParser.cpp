@@ -1,4 +1,5 @@
 #include <drone_mapper/io/ComparisonConfigParser.h>
+#include <drone_mapper/io/YamlBoundsParser.h>
 
 #include <yaml-cpp/yaml.h>
 
@@ -9,19 +10,7 @@ namespace drone_mapper::io {
 
 namespace {
 
-types::MappingBounds parseBoundaries(const YAML::Node& node) {
-    const auto& xb = node["x_boundary"];
-    const auto& yb = node["y_boundary"];
-    const auto& hb = node["height_boundary"];
-    return types::MappingBounds{
-        xb["min_cm"].as<double>() * x_extent[cm],
-        xb["max_cm"].as<double>() * x_extent[cm],
-        yb["min_cm"].as<double>() * y_extent[cm],
-        yb["max_cm"].as<double>() * y_extent[cm],
-        hb["min_cm"].as<double>() * z_extent[cm],
-        hb["max_cm"].as<double>() * z_extent[cm],
-    };
-}
+constexpr double kResolutionEqualityEpsilonCm = 1e-9;
 
 ComparisonMapSpec parseMapSpec(const YAML::Node& node) {
     ComparisonMapSpec spec;
@@ -62,7 +51,7 @@ ComparisonConfig parseComparisonConfig(const std::filesystem::path& path) {
 
     const double original_res_cm = config.original.resolution.force_numerical_value_in(cm);
     const double target_res_cm = config.target.resolution.force_numerical_value_in(cm);
-    if (std::abs(original_res_cm - target_res_cm) > 1e-9) {
+    if (std::abs(original_res_cm - target_res_cm) > kResolutionEqualityEpsilonCm) {
         throw std::runtime_error(
             "comparison_config: original/target resolutions must match (differing resolutions "
             "is an optional bonus feature, not supported here): " + std::to_string(original_res_cm)

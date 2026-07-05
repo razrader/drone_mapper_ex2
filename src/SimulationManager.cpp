@@ -1,5 +1,6 @@
 #include <drone_mapper/SimulationManager.h>
 #include <drone_mapper/ErrorLogger.h>
+#include <drone_mapper/ScoringConstants.h>
 
 #include <chrono>
 #include <filesystem>
@@ -80,7 +81,7 @@ types::SimulationManagerReport SimulationManager::run(const types::SimulationCom
                         types::SimulationResult error_result;
                         error_result.simulation_config = simulation;
                         error_result.mission_config = mission;
-                        error_result.mission_score = -1;
+                        error_result.mission_score = kErrorScore; // per-run sentinel (double field)
                         error_result.mission_results = {types::MissionRunResult{
                             types::MissionRunStatus::Error, 0,
                             {types::ErrorRef{"SIMULATION_RUN_EXCEPTION", e.what()}},
@@ -95,8 +96,8 @@ types::SimulationManagerReport SimulationManager::run(const types::SimulationCom
     return types::SimulationManagerReport{
         utcTimestamp(),
         "output_map_accuracy",
-        {0.0, 100.0},
-        -1,
+        {kMinScore, kMaxScore},
+        kErrorScoreInt,
         std::move(runs),
     };
 }

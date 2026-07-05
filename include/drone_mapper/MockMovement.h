@@ -12,7 +12,16 @@ namespace drone_mapper {
 // Optional implementation for the
 class MockMovement final : public IDroneMovement {
 public:
-    MockMovement(MockGPS& gps, const IMap3D& hidden_map, types::DroneConfigData drone_config);
+    // `output_resolution` is the belief map's own resolution - see
+    // checkPointCollision's header comment for why MockMovement needs to
+    // know it: the algorithm's own safety margin is derived from whichever
+    // resolution its belief map uses, and if that's finer than
+    // hidden_map's, MockMovement must tighten its own margin to match, or a
+    // move the algorithm correctly judged safe (by its own map's margin)
+    // can still be rejected here for a discretization reason that map never
+    // had the resolution to see coming.
+    MockMovement(MockGPS& gps, const IMap3D& hidden_map, types::DroneConfigData drone_config,
+                PhysicalLength output_resolution);
 
     types::MovementResult rotate(types::RotationDirection direction, HorizontalAngle angle) override;
     types::MovementResult advance(PhysicalLength distance) override;
@@ -22,6 +31,7 @@ private:
     MockGPS& gps_;
     const IMap3D& hidden_map_;
     types::DroneConfigData drone_config_;
+    PhysicalLength output_resolution_;
 
     // Minkowski-sum-style cache: grid cell indices (hidden_map_'s own grid)
     // where *every* point in the cell is guaranteed collision-free for this

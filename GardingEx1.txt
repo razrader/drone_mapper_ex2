@@ -1,0 +1,31 @@
+index	Error Description	minor (m)	normal (n)	severe (s)
+e01	Unrelated grouped classes in header	0	1	2
+e02	Too granular header separation	0	0	1
+e03	Unwrapping mp-units types for mathematical operations	0	0	2
+e04	Incorrect use of c++ stdlib	0	1	3
+e05	passing diagnostic message into handler function	0	1	1
+e06	passing parameters that can be const-ref as mutable-ref/copy	0	1	2
+e07	class methods could be const	0	1	2
+e08	unneeded methods / data members in class API	0	1	2
+e09	Too long functions	0	1	2
+e10	Duplicate class, functions or logical flows	0	1	3
+e11	library integration requires / uses manual install	1	2	4
+e13	incorrect use of pointers	0	1	2
+e14	Incomplete class diagram in HLD	0	1	3
+e15	incomplete sequence diagram in HLD	0	1	3
+e16	using numerical fields / parameters instead of strong types (e.g. f(double x_cm))	0	1	2
+e17	Unnecessary dependancy	0	1	3
+e18	Noncompliant submission	0	2	4
+e21	repeated computation	0	1	3
+e22	Poor encapsulation	1	1	2
+e23	Use of magic numbers	0	1	1
+				
+index	Error Description	minor (m)	normal (n)	severe (s)
+b01	Build failure of main	1	3	5
+b02	Build failure of extra	1	2	3
+b03	missing scenario validation	1	1	1
+b04	error on scenario	3	10	30
+b05	timeout on scenario (1 minute)	2	5	20
+b06	no error inputs on missing input	1	1	1
+b07	manual config change failure (will be accompanied by specifics)	5	10	10
+b08	scenario required manual change (will be accompanied by specifics)	5	5	5

@@ -77,6 +77,25 @@ TEST(MissionControl, DroneStepErrorStopsMissionAndRecordsError) {
     EXPECT_EQ(result.errors.front().message, "collision detected");
 }
 
+// Boundary case for the step-count off-by-one already pinned down by
+// DroneStepErrorStopsMissionAndRecordsError (which errors on the *second*
+// call): an error on the very *first* call must report steps==0, not 1 -
+// the erroring call itself is never counted as a completed step, the same
+// rule as the Completed-status case above, just at the zero boundary.
+TEST(MissionControl, DroneStepErrorOnTheVeryFirstCallReportsZeroSteps) {
+    Fixture fixture(/*max_steps=*/10,
+                   {
+                       types::DroneStepResult{types::DroneStepStatus::Error, "immediate failure"},
+                   },
+                   "drone_step_error_on_first_call");
+
+    const auto result = fixture.mission_control->runMission();
+    EXPECT_EQ(result.status, types::MissionRunStatus::Error);
+    EXPECT_EQ(result.steps, 0u);
+    ASSERT_EQ(result.errors.size(), 1u);
+    EXPECT_EQ(result.errors.front().message, "immediate failure");
+}
+
 TEST(MissionControl, ExhaustingMaxStepsWithoutCompletingReportsMaxSteps) {
     Fixture fixture(/*max_steps=*/4,
                    {types::DroneStepResult{types::DroneStepStatus::Continue, {}}}, // repeats forever, never completes.

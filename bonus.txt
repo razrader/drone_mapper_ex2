@@ -1,21 +1,32 @@
-Bonus: Visual simulation utility (not required to run the main program)
+Bonus: Supporting different output resolution requests
 
-File: scripts/npy_to_viewer.py
+Files:
+    src/SimulationRunFactoryImpl.cpp  (computeOutputResolution, line 95)
+    src/SimulationRunImpl.cpp         (inferResolutionStatus, line 57)
 
-Renders one or two voxel-occupancy .npy maps as a self-contained, offline
-HTML viewer (no server, no build step, no third-party dependencies - pure
-stdlib, reads the .npy format directly). Open the generated .html file in
-any browser.
+The assignment's baseline expectation (per the FAQ: "Can we still assume
+there is a certain single supported resolution?") is that a mismatched
+output-resolution request may simply be rejected and reported as ignored.
+This project goes beyond that: computeOutputResolution actually honors a
+requested output resolution that is finer than the hidden map's own
+resolution, not just the exact match, as long as it evenly divides the
+truth resolution (an exact integer subdivision) within a bounded ratio
+(kMaxFinerFactor = 32). A coarser-than-truth request is still always
+rejected, since it would silently discard real ground-truth detail (one
+output cell could span multiple truth cells with different occupancy).
+Every accepted, ignored, and rejected case is reported back via
+resolution_request_status (Accepted / Ignored / IgnoredTooSmall), computed
+independently in SimulationRunImpl::inferResolutionStatus from whatever
+resolution the factory actually picked.
 
-Usage:
-    scripts/npy_to_viewer.py <map.npy> [-o out.html]
-    scripts/npy_to_viewer.py <output_map.npy> <hidden_map.npy> [-o out.html]   # diff mode
+Test filter demonstrating this specifically:
 
-Single-map mode renders one map with a Z-layer slider and color-coded
-voxel occupancy (Empty/Occupied/Unmapped/PotentiallyOccupied/OutOfBounds).
-Diff mode overlays a run's output map against the hidden ground-truth map
-so mismatches are visible at a glance per layer - useful for inspecting
-exactly which voxels a mission scored against.
+    ./build/drone_mapper_simulation_test --gtest_filter=SimulationRunFactory.*ResolutionRequest*
 
-Verified working end-to-end against real simulator output (both modes) as
-part of this submission's own testing.
+Covers: a coarser request rejected even when it divides cleanly, a finer
+request accepted when it divides cleanly within the bound, a finer request
+rejected when it does not divide cleanly, and a finer request rejected for
+exceeding the bound. Complementary end-to-end coverage (the reported status
+propagating correctly through a full run) is in
+tests/components/SimulationRunTest.cpp's Resolution* tests and
+tests/integration/OutputMapShapeIntegrationTest.cpp.

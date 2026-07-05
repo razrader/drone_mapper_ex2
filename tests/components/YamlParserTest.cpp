@@ -114,6 +114,8 @@ TEST(YamlParser, LoadCompositionAppliesMapAxesOffsetToMissionBoundaries) {
         "  initial_angle_deg: 0\n"
         "  map_axes_offset: {x_offset: 1000, y_offset: 0, height_offset: 0}\n");
     writeFile(dir / "mission.yaml", missionYaml());
+    writeFile(dir / "drone.yaml", droneYaml());
+    writeFile(dir / "lidar.yaml", lidarYaml());
     const auto composition_file = dir / "composition.yaml";
     writeFile(composition_file,
         "simulation_compositions:\n"
@@ -121,8 +123,10 @@ TEST(YamlParser, LoadCompositionAppliesMapAxesOffsetToMissionBoundaries) {
         "    - simulation_config: \"simulation.yaml\"\n"
         "      mission_configs:\n"
         "        - \"mission.yaml\"\n"
-        "  drone_configs: []\n"
-        "  lidar_configs: []\n");
+        "  drone_configs:\n"
+        "    - \"drone.yaml\"\n"
+        "  lidar_configs:\n"
+        "    - \"lidar.yaml\"\n");
 
     const auto composition = YamlParser::loadComposition(composition_file);
     ASSERT_EQ(composition.simulation_mission_groups.size(), 1u);
@@ -215,6 +219,104 @@ TEST(YamlParser, LoadCompositionThrowsOnMalformedNestedMissionConfig) {
         "  lidar_configs: []\n");
 
     EXPECT_THROW(YamlParser::loadComposition(composition_file), std::runtime_error);
+}
+
+// A yaml-cpp range-for over an empty (or missing) sequence node silently
+// iterates zero times rather than throwing - confirmed directly against the
+// library - so these four checks are the only thing standing between a
+// composition file that lost a whole section and a "successful" run that
+// silently does nothing.
+TEST(YamlParser, LoadCompositionThrowsWhenThereAreNoSimulations) {
+    const auto dir = freshWorkDir("no_simulations");
+    writeFile(dir / "drone.yaml", droneYaml());
+    writeFile(dir / "lidar.yaml", lidarYaml());
+    const auto composition_file = dir / "composition.yaml";
+    writeFile(composition_file,
+        "simulation_compositions:\n"
+        "  simulations: []\n"
+        "  drone_configs:\n"
+        "    - \"drone.yaml\"\n"
+        "  lidar_configs:\n"
+        "    - \"lidar.yaml\"\n");
+
+    try {
+        YamlParser::loadComposition(composition_file);
+        FAIL() << "expected loadComposition to throw for zero simulations";
+    } catch (const std::exception& e) {
+        EXPECT_NE(std::string(e.what()).find("no simulations"), std::string::npos) << "actual: " << e.what();
+    }
+}
+
+TEST(YamlParser, LoadCompositionThrowsWhenASimulationHasNoMissions) {
+    const auto dir = freshWorkDir("no_missions");
+    writeFile(dir / "simulation.yaml", simulationYaml());
+    writeFile(dir / "drone.yaml", droneYaml());
+    writeFile(dir / "lidar.yaml", lidarYaml());
+    const auto composition_file = dir / "composition.yaml";
+    writeFile(composition_file,
+        "simulation_compositions:\n"
+        "  simulations:\n"
+        "    - simulation_config: \"simulation.yaml\"\n"
+        "      mission_configs: []\n"
+        "  drone_configs:\n"
+        "    - \"drone.yaml\"\n"
+        "  lidar_configs:\n"
+        "    - \"lidar.yaml\"\n");
+
+    try {
+        YamlParser::loadComposition(composition_file);
+        FAIL() << "expected loadComposition to throw for a simulation with zero missions";
+    } catch (const std::exception& e) {
+        EXPECT_NE(std::string(e.what()).find("no mission_configs"), std::string::npos) << "actual: " << e.what();
+    }
+}
+
+TEST(YamlParser, LoadCompositionThrowsWhenThereAreNoDroneConfigs) {
+    const auto dir = freshWorkDir("no_drones");
+    writeFile(dir / "simulation.yaml", simulationYaml());
+    writeFile(dir / "mission.yaml", missionYaml());
+    writeFile(dir / "lidar.yaml", lidarYaml());
+    const auto composition_file = dir / "composition.yaml";
+    writeFile(composition_file,
+        "simulation_compositions:\n"
+        "  simulations:\n"
+        "    - simulation_config: \"simulation.yaml\"\n"
+        "      mission_configs:\n"
+        "        - \"mission.yaml\"\n"
+        "  drone_configs: []\n"
+        "  lidar_configs:\n"
+        "    - \"lidar.yaml\"\n");
+
+    try {
+        YamlParser::loadComposition(composition_file);
+        FAIL() << "expected loadComposition to throw for zero drone_configs";
+    } catch (const std::exception& e) {
+        EXPECT_NE(std::string(e.what()).find("no drone_configs"), std::string::npos) << "actual: " << e.what();
+    }
+}
+
+TEST(YamlParser, LoadCompositionThrowsWhenThereAreNoLidarConfigs) {
+    const auto dir = freshWorkDir("no_lidars");
+    writeFile(dir / "simulation.yaml", simulationYaml());
+    writeFile(dir / "mission.yaml", missionYaml());
+    writeFile(dir / "drone.yaml", droneYaml());
+    const auto composition_file = dir / "composition.yaml";
+    writeFile(composition_file,
+        "simulation_compositions:\n"
+        "  simulations:\n"
+        "    - simulation_config: \"simulation.yaml\"\n"
+        "      mission_configs:\n"
+        "        - \"mission.yaml\"\n"
+        "  drone_configs:\n"
+        "    - \"drone.yaml\"\n"
+        "  lidar_configs: []\n");
+
+    try {
+        YamlParser::loadComposition(composition_file);
+        FAIL() << "expected loadComposition to throw for zero lidar_configs";
+    } catch (const std::exception& e) {
+        EXPECT_NE(std::string(e.what()).find("no lidar_configs"), std::string::npos) << "actual: " << e.what();
+    }
 }
 
 TEST(YamlParser, LoadCompositionThrowsWhenTopLevelKeyMissing) {

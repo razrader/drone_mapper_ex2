@@ -1,5 +1,0 @@
-drone_config:
-  dimensions_cm: 60
-  max_rotate_deg: 45
-  max_advance_cm: 50
-  max_elevate_cm: 40

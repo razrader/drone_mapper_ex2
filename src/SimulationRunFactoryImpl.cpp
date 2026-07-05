@@ -1,5 +1,6 @@
 #include <drone_mapper/SimulationRunFactoryImpl.h>
 
+#include <drone_mapper/CollisionSampling.h>
 #include <drone_mapper/DroneControlImpl.h>
 #include <drone_mapper/Map3DImpl.h>
 #include <drone_mapper/MappingAlgorithmImpl.h>
@@ -44,6 +45,15 @@ constexpr std::size_t MAX_OUTPUT_VOXELS = 10'000'000;
 // derivation.
 types::MapConfig buildHiddenMapConfig(const types::SimulationConfigData& simulation,
                                        const NpyArray::shape_t& shape) {
+    // shape[0..2] below is undefined behavior for anything but a 3D array -
+    // Map3DImpl::atVoxel/set defensively check shape.size() < 3 themselves,
+    // but that check never gets a chance to run if this function has already
+    // indexed past the vector's end while building the config it needs.
+    if (shape.size() < 3) {
+        throw std::runtime_error("INVALID_CONFIG: hidden map '" + simulation.map_filename.string()
+            + "' is not a 3D array (shape has " + std::to_string(shape.size()) + " dimensions)");
+    }
+
     const double res = simulation.map_resolution.force_numerical_value_in(cm);
 
     return types::MapConfig{
@@ -66,37 +76,20 @@ types::MapConfig buildHiddenMapConfig(const types::SimulationConfigData& simulat
 // unbounded on top of the separate MAX_OUTPUT_VOXELS cap below.
 constexpr double kMaxFinerFactor = 32.0;
 
-// Decides the output map's actual resolution. Two firm rules, both stricter
-// than "accept anything >= truth resolution":
+// Decides the output map's actual resolution. Two firm rules, stricter than
+// "accept anything >= truth resolution":
 //
-// 1. Never accept a resolution coarser than the truth map's own. Unlike a
-// finer request (which only subdivides an already-uniform truth region into
-// more cells sharing the same ground truth - no information is gained, but
-// none is lost either), a coarser request actively discards real, known
-// detail: one output cell can span multiple truth cells with genuinely
-// different Occupied/Empty ground truth, and whichever a scan happens to
-// sample first "wins" for the whole coarse cell, silently misrepresenting
-// the rest.
+// 1. Never accept a resolution coarser than the truth map's own - a coarser
+// request actively discards real, known detail (one output cell could span
+// multiple truth cells with genuinely different ground truth, and whichever
+// a scan samples first silently wins for the whole cell). A finer request
+// only subdivides an already-uniform region - no information gained or lost.
 //
 // 2. Only accept a finer resolution if it evenly divides the truth
-// resolution (an exact integer subdivision) and the resulting ratio is at
-// most kMaxFinerFactor.
-//
-// KNOWN LIMITATION (see algorithm.md's investigation): accepting a finer
-// resolution can make MappingAlgorithmImpl's belief-safety check
-// (nearestUnsafeCell treats any non-Empty voxel, including Unmapped, as an
-// obstacle) falsely conclude an area is fully explored when the lidar's
-// fixed beam count from a single scan vantage hasn't closed every Unmapped
-// gap yet - this was measured to make drone radius irrelevant to the
-// outcome in several official scenarios even after widening the scan
-// direction density (buildScanDirections). Investigation ongoing; this
-// policy still accepts clean finer subdivisions because rejecting them
-// outright loses real capability for scenarios that don't hit the bug, and
-// the resolution-status reporting (Accepted/Ignored/IgnoredTooSmall) already
-// makes it visible when a request wasn't honored.
+// resolution (an exact integer subdivision) within kMaxFinerFactor.
 //
 // Anything that fails either rule falls back to the truth resolution
-// outright (IgnoredTooSmall/Ignored, per SimulationRunImpl::inferResolutionStatus,
+// (IgnoredTooSmall/Ignored, per SimulationRunImpl::inferResolutionStatus,
 // which independently re-derives the reported status from whatever
 // resolution this function actually picks).
 PhysicalLength computeOutputResolution(const types::MissionConfigData& mission,
@@ -162,11 +155,7 @@ bool isRestingPositionSafe(const IMap3D& map, const Position3D& pos, PhysicalLen
                 const double y_max = y_min + res_cm;
                 const double z_max = z_min + res_cm;
 
-                const Position3D cell_center{
-                    ((x_min + x_max) * 0.5) * x_extent[cm],
-                    ((y_min + y_max) * 0.5) * y_extent[cm],
-                    ((z_min + z_max) * 0.5) * z_extent[cm],
-                };
+                const Position3D cell_center = aabbCenterCm(x_min, x_max, y_min, y_max, z_min, z_max);
                 const auto voxel = map.atVoxel(cell_center);
                 if (voxel != types::VoxelOccupancy::Occupied && voxel != types::VoxelOccupancy::OutOfBounds) {
                     continue;
@@ -184,6 +173,79 @@ bool isRestingPositionSafe(const IMap3D& map, const Position3D& pos, PhysicalLen
         }
     }
     return true;
+}
+
+// Rejects any config value that is negative - not just zero, which is a
+// legal (if useless) "disabled" state for several of these fields (e.g.
+// max_steps==0 already runs zero mission steps without error; a drone with
+// max_advance==0 simply never advances). A negative value has no physical
+// meaning for any of these fields (a distance, an angle limit, or a
+// resolution factor can't be negative) and would otherwise silently corrupt
+// every downstream geometry formula that assumes a non-negative magnitude
+// (e.g. computeSweepSampling's check_r, or a negative resolution factor
+// producing a negative "requested" resolution in computeOutputResolution).
+void validateNoNegativeConfigValues(const types::MissionConfigData& mission,
+                                    const types::DroneConfigData& drone,
+                                    const types::LidarConfigData& lidar) {
+    const auto reject = [](bool is_negative, const char* field) {
+        if (is_negative) {
+            throw std::runtime_error(std::string("INVALID_CONFIG: ") + field + " must not be negative");
+        }
+    };
+    reject(drone.radius.force_numerical_value_in(cm) < 0.0, "drone radius");
+    reject(drone.max_rotate.force_numerical_value_in(deg) < 0.0, "drone max_rotate");
+    reject(drone.max_advance.force_numerical_value_in(cm) < 0.0, "drone max_advance");
+    reject(drone.max_elevate.force_numerical_value_in(cm) < 0.0, "drone max_elevate");
+    reject(lidar.z_min.force_numerical_value_in(cm) < 0.0, "lidar z_min");
+    reject(lidar.z_max.force_numerical_value_in(cm) < 0.0, "lidar z_max");
+    reject(lidar.d.force_numerical_value_in(cm) < 0.0, "lidar d");
+    reject(mission.gps_resolution.force_numerical_value_in(cm) < 0.0, "mission gps_resolution");
+    reject(mission.output_mapping_resolution_factor < 0.0, "mission output_mapping_resolution_factor");
+}
+
+// Unlike the fields in validateNoNegativeConfigValues (where zero is a
+// legal, merely-useless "disabled" state), map_resolution has no such safe
+// zero case: Map3DImpl::worldToVoxel divides world coordinates by it
+// directly, so zero produces NaN/Inf voxel indices and a negative value
+// inverts every voxel lookup - both silently, since neither the division nor
+// the resulting garbage index throws on its own. Checked separately from
+// (and more strictly than) validateNoNegativeConfigValues, since this one
+// field must reject <= 0, not just < 0.
+void validateMapResolution(const types::SimulationConfigData& simulation) {
+    if (simulation.map_resolution.force_numerical_value_in(cm) <= 0.0) {
+        throw std::runtime_error("INVALID_CONFIG: simulation map_resolution must be greater than zero");
+    }
+}
+
+// Rejects structurally inverted ranges - not extreme values, but ones where
+// the "min" side is actually past the "max" side. Individually-non-negative
+// fields can still be inverted (e.g. z_min=100cm, z_max=20cm), and unlike a
+// merely unusual value, an inverted range corrupts *other* fields' meaning
+// rather than just itself: MockLidar::traceBeam only ever samples up to
+// z_max, so z_min > z_max makes every real hit within range get reported as
+// distance 0 (the "too close to measure" signal) instead of its real
+// distance, and ScanResultToVoxels then marks the near segment
+// PotentiallyOccupied out to z_min - *farther* than the beam ever actually
+// swept. A mission's inverted per-axis bounds would similarly corrupt the
+// mission-bounds/hidden-map overlap check below, which assumes min <= max on
+// both boxes.
+void validateNoInvertedRanges(const types::MissionConfigData& mission, const types::LidarConfigData& lidar) {
+    if (lidar.z_min > lidar.z_max) {
+        throw std::runtime_error("INVALID_CONFIG: lidar z_min must not be greater than z_max");
+    }
+    const auto& b = mission.mission_bounds;
+    if (b.min_x > b.max_x || b.min_y > b.max_y || b.min_height > b.max_height) {
+        throw std::runtime_error("INVALID_CONFIG: mission bounds min must not be greater than max on any axis");
+    }
+}
+
+// True if the two AABBs share any positive-volume intersection - edges that
+// merely touch (a's max exactly equal to b's min) don't count, since that's
+// a zero-width sliver, not a real overlap.
+bool boundsOverlap(const types::MappingBounds& a, const types::MappingBounds& b) {
+    return a.min_x < b.max_x && a.max_x > b.min_x
+        && a.min_y < b.max_y && a.max_y > b.min_y
+        && a.min_height < b.max_height && a.max_height > b.min_height;
 }
 
 // Builds a unique output filename from config values to avoid overwrites.
@@ -211,6 +273,10 @@ SimulationRunFactoryImpl::create(const types::SimulationConfigData& simulation,
                                  const types::DroneConfigData& drone,
                                  const types::LidarConfigData& lidar,
                                  const std::filesystem::path& output_path) {
+    validateNoNegativeConfigValues(mission, drone, lidar);
+    validateNoInvertedRanges(mission, lidar);
+    validateMapResolution(simulation);
+
     // Load hidden (truth) map from .npy file.
     auto hidden_npy = std::make_shared<NpyArray>();
     auto err = hidden_npy->LoadNPY(simulation.map_filename.string());
@@ -220,6 +286,31 @@ SimulationRunFactoryImpl::create(const types::SimulationConfigData& simulation,
     }
     const auto hidden_config = buildHiddenMapConfig(simulation, hidden_npy->Shape());
     auto hidden_map = std::make_unique<Map3DImpl>(std::move(hidden_npy), hidden_config);
+
+    // Reject a mission whose declared operating volume doesn't even overlap
+    // the hidden map it's supposed to explore - every mission-boundary check
+    // downstream (isInBounds, classifyBlockerNear's OutOfBounds-as-blocker
+    // treatment) would otherwise silently make the *entire* mission
+    // unreachable, reporting a confusing "boxed in, Finished" instead of the
+    // real problem: the mission and the map don't share any physical space.
+    if (!boundsOverlap(mission.mission_bounds, hidden_config.boundaries)) {
+        throw std::runtime_error("MISSION_BOUNDS_OUTSIDE_MAP: mission bounds do not overlap the hidden map's extent");
+    }
+
+    // Reject a spawn position that isn't even on the hidden map at all,
+    // before the collision check below - a spawn entirely off-map would
+    // otherwise be reported as "collides with the hidden map" (technically
+    // true, since isRestingPositionSafe treats OutOfBounds as unsafe too,
+    // but a misleading message for what's actually a spawn-outside-the-map
+    // misconfiguration).
+    if (!hidden_map->isInBounds(simulation.initial_drone_position)) {
+        throw std::runtime_error(
+            "DRONE_SPAWN_OUTSIDE_MAP: initial drone position ("
+            + std::to_string(simulation.initial_drone_position.x.force_numerical_value_in(cm)) + ", "
+            + std::to_string(simulation.initial_drone_position.y.force_numerical_value_in(cm)) + ", "
+            + std::to_string(simulation.initial_drone_position.z.force_numerical_value_in(cm))
+            + ") is outside the hidden map's bounds");
+    }
 
     // Reject a simulation whose configured initial_drone_position already
     // collides with the hidden (ground-truth) map before a mission ever
@@ -281,7 +372,7 @@ SimulationRunFactoryImpl::create(const types::SimulationConfigData& simulation,
         simulation.initial_drone_position,
         Orientation{simulation.initial_angle, 0.0 * altitude_angle[deg]},
         mission.gps_resolution);
-    auto movement = std::make_unique<MockMovement>(*gps, *hidden_map, drone);
+    auto movement = std::make_unique<MockMovement>(*gps, *hidden_map, drone, output_resolution);
     auto lidar_impl = std::make_unique<MockLidar>(lidar, *hidden_map, *gps);
     auto mapping_algorithm = std::make_unique<MappingAlgorithmImpl>(mission, lidar, drone, *output_map);
 

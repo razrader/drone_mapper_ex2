@@ -1,0 +1,9 @@
+simulation_compositions:
+  simulations:
+    - simulation_config: "simulation/house_simulation.yaml"
+      mission_configs:
+        - "mission/house_mission_lower.yaml"
+  drone_configs:
+    - "drone/drone_large.yaml"
+  lidar_configs:
+    - "lidar/lidar_short.yaml"

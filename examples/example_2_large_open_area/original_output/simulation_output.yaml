@@ -1,5 +1,5 @@
 report:
-  generated_at_utc: 2026-07-04T21:31:00Z
+  generated_at_utc: 2026-07-05T18:05:55Z
   metric: output_map_accuracy
   score_range: [0, 100]
   error_score: -1
@@ -7,9 +7,9 @@ report:
     total_runs: 1
     scored_runs: 1
     error_runs: 0
-    average_score: 72.35555555555555
-    min_score: 72.35555555555555
-    max_score: 72.35555555555555
+    average_score: 26.874074074074073
+    min_score: 26.874074074074073
+    max_score: 26.874074074074073
   results:
     - map_filename: examples/example_2_large_open_area/map/scenario_big.npy
       map_resolution_cm: 10
@@ -21,10 +21,10 @@ report:
       max_steps: 10000
       gps_resolution_cm: 5
       output_mapping_resolution_factor: 1
-      resolution_request_status: IgnoredTooSmall
+      resolution_request_status: Accepted
       output_map_file: examples/example_2_large_open_area/original_output/output_results/output_scenario_big_res5_steps10000_r7_lr80.npy
-      output_map_resolution_cm: 10
-      score: 72.35555555555555
+      output_map_resolution_cm: 5
+      score: 26.874074074074073
       mission_results:
         - status: MaxSteps
           steps: 10000

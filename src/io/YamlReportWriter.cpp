@@ -1,4 +1,5 @@
 #include <drone_mapper/io/YamlReportWriter.h>
+#include <drone_mapper/ScoringConstants.h>
 
 #include <yaml-cpp/yaml.h>
 
@@ -37,7 +38,7 @@ static void emitSummary(YAML::Emitter& out, const types::SimulationManagerReport
     std::vector<double> scores;
     int error_count = 0;
     for (const auto& run : report.runs) {
-        if (run.mission_score < 0) {
+        if (run.mission_score < kMinScore) {
             ++error_count;
         } else {
             scores.push_back(run.mission_score);
@@ -56,9 +57,9 @@ static void emitSummary(YAML::Emitter& out, const types::SimulationManagerReport
         out << YAML::Key << "min_score" << YAML::Value << *std::min_element(scores.begin(), scores.end());
         out << YAML::Key << "max_score" << YAML::Value << *std::max_element(scores.begin(), scores.end());
     } else {
-        out << YAML::Key << "average_score" << YAML::Value << 0.0;
-        out << YAML::Key << "min_score" << YAML::Value << 0.0;
-        out << YAML::Key << "max_score" << YAML::Value << 0.0;
+        out << YAML::Key << "average_score" << YAML::Value << kMinScore;
+        out << YAML::Key << "min_score" << YAML::Value << kMinScore;
+        out << YAML::Key << "max_score" << YAML::Value << kMinScore;
     }
 
     out << YAML::EndMap;

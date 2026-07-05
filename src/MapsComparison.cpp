@@ -1,4 +1,5 @@
 #include <drone_mapper/MapsComparison.h>
+#include <drone_mapper/ScoringConstants.h>
 
 namespace drone_mapper {
 
@@ -56,7 +57,7 @@ std::vector<double> MapsComparison::compare(const IMap3D& original,
             }
         }
 
-        scores.push_back(total > 0 ? (static_cast<double>(matches) / static_cast<double>(total)) * 100.0 : 100.0);
+        scores.push_back(total > 0 ? (static_cast<double>(matches) / static_cast<double>(total)) * kMaxScore : kMaxScore);
     }
 
     return scores;

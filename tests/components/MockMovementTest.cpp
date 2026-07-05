@@ -37,7 +37,7 @@ struct Fixture {
     std::unique_ptr<Map3DImpl> map = makeEmptyMap();
     MockGPS gps{center(), east(), kResolutionCm * cm};
     types::DroneConfigData drone_config = makeDroneConfig();
-    MockMovement movement{gps, *map, drone_config};
+    MockMovement movement{gps, *map, drone_config, kResolutionCm * cm};
 };
 
 TEST(MockMovement, RotateLeftWithinLimitTurnsHeadingPositive) {
@@ -193,7 +193,7 @@ TEST(MockMovement, NeverAcceptsAMovementExceedingTheConfiguredDroneLimitsForAnyD
                                     30.0 * 100.0 * z_extent[cm]};
         auto map = test_support::makeSyntheticMap(kBigMapCells, kBigMapCells, kBigMapCells, kBigResolutionCm * cm);
         MockGPS gps(big_center, east(), kBigResolutionCm * cm);
-        MockMovement movement(gps, *map, drone_config);
+        MockMovement movement(gps, *map, drone_config, kBigResolutionCm * cm);
 
         const double max_rotate_deg = drone_config.max_rotate.force_numerical_value_in(deg);
         const double max_advance_cm = drone_config.max_advance.force_numerical_value_in(cm);
